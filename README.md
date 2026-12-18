@@ -1,73 +1,108 @@
 # UE5 AI Game Pipeline (`ue5-ai-pipeline`)
 
-Game-agnostic, reusable AI-driven development pipeline for Unreal Engine 5.6+.
-Zero hardcoded project paths — pass any UE5 project directory via `-Project`.
+**Unreal Engine 5.6+ 向け・ゲーム非依存の AI 駆動ゲーム開発＆無料ローカル 3D アセット自動生成パイプライン**
 
-## Commands
+仕様とアセット定義（`assets_manifest.json`）から、**白箱プロトタイプ生成 → C++ 自動ビルド検証 → ローカル GPU による無料 3D モデル生成 → 360度比較プレビュー＆人間選定 → UE 5.6 ヘッドレス自動インポート** までを一気通貫で自動化する汎用ツールキットです。
 
-```powershell
-# 1. Generate 3D meshes (.glb) from <project>/Assets/assets_manifest.json
-.\ue_pipeline.ps1 generate -Project "D:\workspace\ue5-onigokko" -Provider procedural
+---
 
-# 2. Build UE5 C++ Editor target via UnrealBuildTool
-.\ue_pipeline.ps1 build -Project "D:\workspace\ue5-onigokko"
+## 解決する課題（ビジネス・開発価値）
 
-# 3. Headless-import generated .glb files into UE5 (/Game/Generated/...)
-.\ue_pipeline.ps1 import -Project "D:\workspace\ue5-onigokko"
+| 従来のゲーム開発におけるボトルネック | 本パイプラインによる解決 |
+| :--- | :--- |
+| 3D アセット待ちでゲームプレイ検証が止まる | **Phase A（白箱即生成）** で正確なサイズ・原点・色分けの `.glb` を数秒で投入し、ロジック検証を先行 |
+| 3D 生成 AI のクラウド API 課金・回数制限 | ローカル GPU（`SDXL-Turbo` + `Hunyuan3D-2mini`）により **完全無料・無制限** で生成 |
+| AI 生成モデルのスケール崩れ・原点ズレ・浮遊ゴミ | `trimesh` で **浮遊メッシュ自動除去・目標高さ(cm)正規化・足元中央ピボット化** を自動適用 |
+| 手作業での UE インポートやパス管理の属人化 | **ID 契約（`assets_manifest.json`）＋ UE 5.6 ヘッドレス Python** によりコード変更ゼロで差し替え |
+| 「AI 任せ」ではアート品質の納得感が出ない | **複数シード生成 → ブラウザ 360度比較プレビュー → 1コマンド採用（`adopt`）** で人間の目視選定を統合 |
 
-# Run full pipeline (generate -> build -> import)
-.\ue_pipeline.ps1 all -Project "D:\workspace\ue5-onigokko"
+---
+
+## 全体アーキテクチャ
+
+```mermaid
+flowchart LR
+    Manifest["assets_manifest.json<br/>(ゲーム側ID契約)"] --> CLI["ue_pipeline.ps1<br/>(汎用CLI)"]
+
+    subgraph Gen["3Dアセット生成（プロバイダ切替）"]
+        CLI -- "Phase A: 白箱" --> Proc["Procedural .glb<br/>(標準ライブラリのみ・即生成)"]
+        CLI -- "Phase B: 参照画像" --> T2I["SDXL-Turbo<br/>(ローカル無料・単体フィギュア補正)"]
+        T2I --> I23D["Hunyuan3D-2mini<br/>(ローカルCUDA API・無料)"]
+        CLI -- "外部モデル" --> Ext["Blender / 外部 .glb"]
+    end
+
+    Proc --> Norm["trimesh 自動正規化<br/>(浮遊ゴミ除去 / 高さcm / 足元原点)"]
+    I23D --> Norm
+    Ext --> Norm
+
+    Norm --> Curate{"人間による選定<br/>(candidates / preview.html / adopt)"}
+    Curate --> UEImp["UE 5.6 ヘッドレス Python<br/>(Interchange 自動インポート)"]
+    CLI -- "C++ 検証" --> UBT["UnrealBuildTool<br/>(C++ ビルド検証)"]
+
+    UEImp --> Game["UE 5.6 ゲームプロジェクト<br/>(/Game/Generated/...)"]
+    UBT --> Game
 ```
 
-## Free Local 3D Generation AI (Hunyuan3D-2mini, CUDA)
+---
 
-Requires an NVIDIA GPU (tested on RTX 4070 Ti SUPER 16GB VRAM). All weights and venv files stay inside `.venv-3d/`, `.tools/`, and `.cache/` (gitignored).
+## 主な機能
+
+- **ゲーム非依存＆パス非依存設計**：`UE_ROOT` 自動検出と `-Project` 引数により、どの UE5 プロジェクトからも共通利用可能
+- **2段階アセット生成（`procedural` / `local_http`）**：白箱で高速にゲームループを固め、C++ コードを1行も変えずに本番 3D モデルへ差し替え
+- **完全無料ローカル AI スタック**：`stabilityai/sdxl-turbo`（Text-to-Image）＋ `tencent/Hunyuan3D-2mini`（Image-to-3D）を独立仮想環境 `.venv-3d` に隔離
+- **品質ガードレール**：キャラシート化防止プロンプト補正 ＋ `trimesh` 最大連結成分抽出による浮遊ゴミ（フローター）自動除去
+- **Human-in-the-Loop 選定（`candidates` / `adopt`）**：複数候補をブラウザで 360度比較できるスタンドアロン HTML（`<model-viewer>`）を自動出力し、採用履歴を `adopted_assets.json` に記録
+- **外部 `.glb` 無痛差し替え**：終盤に Blender 等でブラッシュアップした外部モデルを `adopt -File <path.glb>` で即座に差し替え可能
+- **Antigravity オンデマンド Skill 同梱**：`skills/ue5-game-pipeline/SKILL.md` を同梱し、AI エージェントから自律実行可能
+
+---
+
+## クイックスタート
 
 ```powershell
-# One-time setup (isolated venv + PyTorch CUDA + Hunyuan3D-2)
+# 1. 白箱生成 → C++ビルド → UE 5.6 自動インポートを一括実行
+.\ue_pipeline.ps1 all -Project "D:\workspace\ue5-onigokko"
+
+# 2. 無料ローカル 3D 生成 AI の初回セットアップ（1回のみ）
 .\scripts\setup_hunyuan3d.ps1
 
-# Optional: Generate studio reference PNGs locally from manifest prompts (SDXL-Turbo, free)
+# 3. 参照画像生成（ローカル SDXL-Turbo）
 .\ue_pipeline.ps1 refs -Project "D:\workspace\ue5-onigokko"
 
-# Start local HTTP server (http://127.0.0.1:8080)
+# 4. ローカル 3D サーバー起動（別ターミナル）
 .\scripts\start_3d_server.ps1
 
-# In another terminal, generate real 3D .glb from <project>/Assets/References/<id>.png
-.\ue_pipeline.ps1 generate -Project "D:\workspace\ue5-onigokko" -Provider local_http -Only char_oni
+# 5. 本番 3D 生成 → UE 5.6 自動差し替え
+.\ue_pipeline.ps1 generate -Project "D:\workspace\ue5-onigokko" -Provider local_http
 .\ue_pipeline.ps1 import -Project "D:\workspace\ue5-onigokko"
 ```
 
-## Human-in-the-Loop Curation (`candidates` & `adopt`)
+詳細な手順・コマンド一覧・トラブルシューティングはドキュメントを参照してください：
+- [アーキテクチャ設計書 (`docs/architecture.md`)](./docs/architecture.md)
+- [利用ガイド＆運用マニュアル (`docs/usage.md`)](./docs/usage.md)
 
-Generate multiple variants, visually inspect them in a standalone 360-degree browser preview (`preview.html`), then adopt either a generated candidate or an externally polished `.glb` without touching game code:
+---
 
-```powershell
-# 1. Generate 3 seed variants + Assets/Candidates/<id>/preview.html
-.\ue_pipeline.ps1 candidates -Project "D:\workspace\ue5-onigokko" -Id char_oni -Count 3 -Provider local_http
+## 実証デモ（Showcase）
 
-# 2A. Adopt a chosen candidate (auto-normalizes height/pivot + imports into UE5)
-.\ue_pipeline.ps1 adopt -Project "D:\workspace\ue5-onigokko" -Id char_oni -Variant seed_1001
+- **[ue5-onigokko](https://github.com/r-umemoto/ue5-onigokko)**：本パイプラインのみで構築した UE 5.6.1 C++ 鬼ごっこゲーム（鬼・逃走者・木箱・石柱の全4アセットをローカル無料 AI で生成→自動インポート、カウントダウン・タイマー・ダッシュスタミナ・障害物回避 AI・純 C++ HUD までエディタ手作業ゼロで実装）
 
-# 2B. Or replace later with an externally polished .glb (Blender / external pipeline)
-.\ue_pipeline.ps1 adopt -Project "D:\workspace\ue5-onigokko" -Id char_oni -File "D:\Models\oni_final.glb"
-```
+---
 
-## Antigravity Skill Integration (On-Demand, Non-Intrusive)
+## 検証済み動作環境
 
-Register this repository's `skills/` directory in `~/.gemini/config/skills.json` without copying files:
+| 項目 | 検証済み構成 |
+| :--- | :--- |
+| **OS** | Windows 11 (64-bit) / PowerShell (`pwsh`) |
+| **Game Engine** | Unreal Engine 5.6.1 (DirectX 12 / SM6 / Interchange / PythonScriptPlugin) |
+| **C++ Toolchain** | Visual Studio Build Tools 2022 (MSVC 14.38) |
+| **GPU** | NVIDIA GeForce RTX 4070 Ti SUPER (16GB VRAM) |
+| **Local AI Runtime** | Python 3.11 / PyTorch 2.6.0+cu124 / diffusers 0.32.2 / transformers 4.49.0 / trimesh |
 
-```powershell
-.\scripts\register_agy_skill.ps1
-```
+---
 
-Because it is registered as an on-demand **Skill** (not an always-on Rule), it has zero effect on non-game conversations and automatically activates whenever you ask Antigravity to build or iterate on a UE5 game.
+## 今後の拡張ロードマップ
 
-## Architecture
-
-- **`Assets/assets_manifest.json`** (in each game repo): Game-agnostic contract declaring required 3D assets (`id`, `category`, `prompt`, `shape`, `target_height_cm`, `color_hex`, `ue_path`).
-- **`scripts/generate_3d.py`**: Pluggable 3D generation CLI:
-  - `procedural`: Instant pure-Python `.glb` whitebox generator (exact dimensions, bottom-center pivot, PBR color) for rapid gameplay prototyping.
-  - `local_http`: Calls a local 3D generation AI HTTP API (e.g., Hunyuan3D-2 / TRELLIS / ComfyUI) to replace whiteboxes with real 3D meshes without changing any game code.
-- **`scripts/ue_import_assets.py`**: Runs inside `UnrealEditor-Cmd.exe -run=pythonscript` to automatically import `.glb` assets into UE5 and output `Assets/import_report.json`.
-- **`ue_pipeline.ps1`**: Unified cross-project entrypoint that auto-detects `UE_ROOT` (via `$env:UE_ROOT`, `.env`, or standard install paths) and uses UE's bundled Python 3.11.
+- [ ] `assets_manifest.json` の指定に応じた UE5 コリジョン（SimpleBox / Convex）自動生成
+- [ ] Hunyuan3D-2 テクスチャ合成（`--enable_tex`＋省 VRAM オフロード）＆ UE マテリアル自動適用
+- [ ] キャラクター向け Auto-Rig ＋ UE 5.6 IK Retargeter 連携によるアニメーション自動適用

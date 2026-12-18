@@ -1,0 +1,95 @@
+# アーキテクチャ設計書
+
+本ドキュメントでは、`ue5-ai-pipeline` が「ゲーム内容に依存しない汎用パイプライン」として成立している設計上のポイントとデータフローを解説します。
+
+---
+
+## 1. 設計方針：疎結合な 4 層構造
+
+```mermaid
+flowchart TD
+    L1["Layer 1: ID契約層<br/>Assets/assets_manifest.json"]
+    L2["Layer 2: 3D生成・正規化層<br/>generate_ref_images.py / generate_3d.py / manage_candidates.py"]
+    L3["Layer 3: UE5自動化層<br/>ue_import_assets.py / UnrealBuildTool"]
+    L4["Layer 4: エージェント連携層<br/>skills/ue5-game-pipeline/SKILL.md"]
+
+    L1 --> L2
+    L2 --> L3
+    L4 -. "オンデマンド参照" .-> L1
+    L4 -. "CLI実行" .-> L2
+    L4 -. "ビルド/検証" .-> L3
+```
+
+### Layer 1: ID 契約（Single Source of Truth）
+- ゲームプロジェクト側の C++ コードやレベルは、アセットが「白箱か・ローカル AI 生成か・Blender で手直しした外部モデルか」を一切意識しません。
+- すべての参照は **`assets_manifest.json` の `id`（例：`char_oni`）** を起点とし、UE 5.6 Interchange の出力規約（`<ue_path>/<id>/StaticMeshes/<id>.<id>`）で一意に解決されます。
+- これにより、モデル差し替えのための手書き対応表や C++ 書き換えが不要になります。
+
+### Layer 2: プラガブル 3D 生成＆品質正規化
+- **`procedural` プロバイダ**：Python 標準ライブラリのみでバイナリ glTF 2.0（`.glb`）を生成。外部ライブラリ不要でミリ秒単位の白箱出力が可能。
+- **`local_http` プロバイダ**：`Assets/References/<id>.png` を Base64 送信し、ローカル CUDA サーバー（`Hunyuan3D-2mini`）から `.glb` を取得。
+- **`trimesh` 自動正規化パイプライン**：
+  1. 連結成分分解（`split`）により最大メッシュ本体以外（浮遊ゴミ／フローター）を自動除去
+  2. `target_height_cm`（メートル換算）へ厳密スケーリング
+  3. X/Z 中央・Y 最小（足元）を原点 `(0, 0, 0)` に平行移動し、UE5（Z-up / cm）へ無補正で接地
+
+### Layer 3: UE 5.6 ヘッドレス自動化
+- `UnrealEditor-Cmd.exe -run=pythonscript -NullRHI` により、GUI を開かずに `.glb` を一括 `.uasset` 化。
+- 結果を機械可読な `Assets/import_report.json` に出力し、全アセットのインポート成否を自動検証。
+- C++ ビルドは `Engine\Build\BatchFiles\Build.bat` を経由して `UnrealBuildTool` を直接実行。
+
+### Layer 4: 環境非依存＆エージェント連携
+- `UE_ROOT` は引数・環境変数・`.env`・標準インストール先探索の順で自動解決し、絶対パスをコードに持ちません。
+- PyTorch 等の大容量ランタイム・モデルキャッシュは `.venv-3d/`・`.tools/`・`.cache/` に隔離し、すべて `.gitignore` 対象とすることで GitHub リポジトリを軽量に保ちます。
+
+---
+
+## 2. Human-in-the-Loop 選定＆外部モデル差し替えフロー
+
+AI の自動生成スピードと、人間によるアートディレクション（目視選定・終盤のブラッシュアップ）を両立するシーケンスです。
+
+```mermaid
+sequenceDiagram
+    actor Human as 開発者 / デザイナー
+    participant CLI as ue_pipeline.ps1
+    participant AI as Local AI (SDXL / Hunyuan3D)
+    participant UE as UE 5.6 (Headless Python)
+
+    Note over Human,UE: パターンA: パイプライン内で複数候補から選定
+    Human->>CLI: candidates -Id char_oni -Count 3 -Provider local_http
+    CLI->>AI: シード違いで3案の .glb を生成＋正規化
+    AI-->>CLI: seed_1000.glb / seed_1001.glb / seed_1002.glb
+    CLI-->>Human: Assets/Candidates/char_oni/preview.html を出力
+    Human->>Human: ブラウザで360度回転比較して採用案を決定
+    Human->>CLI: adopt -Id char_oni -Variant seed_1001
+    CLI->>UE: 正規化＆ヘッドレス自動インポート＋adopted_assets.json記録
+    UE-->>Human: ゲーム内キャラがコード変更ゼロで差し替わり
+
+    Note over Human,UE: パターンB: 外部ツール(Blender等)の完成モデルへ差し替え
+    Human->>CLI: adopt -Id char_oni -File "D:\Models\oni_final.glb"
+    CLI->>UE: 同じ正規化＆自動インポートを実行
+    UE-->>Human: 本番モデルへ無痛差し替え完了
+```
+
+---
+
+## 3. リポジトリ構成
+
+```text
+ue5-ai-pipeline/
+├── ue_pipeline.ps1                   # 統一CLIエントリポイント
+├── .env.example                      # UE_ROOT / LOCAL_3D_AI_URL 設定見本
+├── docs/
+│   ├── architecture.md               # 本ドキュメント
+│   └── usage.md                      # 導入・運用ガイド
+├── scripts/
+│   ├── generate_ref_images.py        # ローカル無料 Text-to-Image (SDXL-Turbo)
+│   ├── generate_3d.py                # 3D生成CLI (procedural / local_http + trimesh正規化)
+│   ├── manage_candidates.py          # 複数候補生成・360度プレビューHTML・採用台帳
+│   ├── ue_import_assets.py           # UE 5.6 ヘッドレス Python 自動インポータ
+│   ├── setup_hunyuan3d.ps1           # 独立仮想環境＆PyTorch CUDA＆Hunyuan3D-2構築
+│   ├── start_3d_server.ps1           # ローカル 3D API サーバー起動
+│   └── register_agy_skill.ps1        # Antigravity オンデマンドスキル参照登録
+└── skills/
+    └── ue5-game-pipeline/SKILL.md    # AIエージェント向けオンデマンド手順書
+```
