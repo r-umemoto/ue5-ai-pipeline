@@ -1,0 +1,12 @@
+{
+  "name": "ue5-ai-pipeline",
+  "displayName": "UE5 AI Game Pipeline",
+  "version": "0.2.0",
+  "repository": "https://github.com/r-umemoto/ue5-ai-pipeline",
+  "description": "On-demand UE 5.6+ game development & free local 3D asset generation pipeline with specialist subagents (ue-gameplay-engineer, ue-asset-artist) and zero always-on rules.",
+  "suggestedPrompts": [
+    "UE 5.6 で新しいミニゲームの白箱プロトタイプを ue5-ai-pipeline で作って",
+    "既存UE5ゲームのキャラ3Dモデルを3候補生成して360度比較プレビューを出して",
+    "外部でブラッシュアップした .glb モデルを指定IDに採用してUE 5.6へ反映して"
+  ]
+}

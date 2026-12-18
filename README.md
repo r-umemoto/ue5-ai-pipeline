@@ -53,7 +53,7 @@ flowchart LR
 - **品質ガードレール**：キャラシート化防止プロンプト補正 ＋ `trimesh` 最大連結成分抽出による浮遊ゴミ（フローター）自動除去
 - **Human-in-the-Loop 選定（`candidates` / `adopt`）**：複数候補をブラウザで 360度比較できるスタンドアロン HTML（`<model-viewer>`）を自動出力し、採用履歴を `adopted_assets.json` に記録
 - **外部 `.glb` 無痛差し替え**：終盤に Blender 等でブラッシュアップした外部モデルを `adopt -File <path.glb>` で即座に差し替え可能
-- **Antigravity オンデマンド Skill 同梱**：`skills/ue5-game-pipeline/SKILL.md` を同梱し、AI エージェントから自律実行可能
+- **Antigravity マルチエージェントプラグイン同梱（常駐ルールなし）**：`ue-gameplay-engineer`（C++・HUD・ビルド）と `ue-asset-artist`（参照画像目視検品・3D生成・360度プレビュー）の2専門サブエージェント＋3スキルを同梱し、ゲーム開発時のみオンデマンド起動
 
 ---
 

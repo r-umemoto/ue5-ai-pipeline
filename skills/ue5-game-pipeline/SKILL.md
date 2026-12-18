@@ -1,45 +1,28 @@
 ---
 name: ue5-game-pipeline
 description: >-
-  Use when creating, building, or iterating on Unreal Engine 5.6+ games using
-  the game-agnostic ue5-ai-pipeline (whitebox .glb generation, free local
-  Hunyuan3D-2mini 3D generation, 360-degree candidate preview/adoption, external
-  .glb replacement, headless UE5 Python import, and C++ UnrealBuildTool builds).
+  Orchestrator skill for creating, building, or iterating on Unreal Engine 5.6+
+  games with ue5-ai-pipeline. Coordinates specialist subagents
+  (ue-gameplay-engineer and ue-asset-artist) and human-in-the-loop 3D curation.
 ---
 
-# UE5 AI Game Pipeline Skill
+# UE5 AI Game Pipeline — Orchestrator Skill
 
-Use this skill whenever the user asks to build an Unreal Engine 5.6+ game, generate/replace 3D assets, or run automated UE5 builds and imports.
+Use this skill when the user asks to create or iterate on an Unreal Engine 5.6+ game. Act as the **Coordinator** and delegate specialized work to dedicated subagents so C++ logs and 3D art/QC contexts stay cleanly separated.
 
-## Pipeline Location
+## Specialist Delegation Model
 
-The CLI entrypoint is located two directories up from this `SKILL.md`:
-- `../../ue_pipeline.ps1`
-- Local 3D Gen AI setup: `../../scripts/setup_hunyuan3d.ps1`
-- Local 3D Gen AI server: `../../scripts/start_3d_server.ps1`
+- **`ue-gameplay-engineer`** (uses `ue5-cpp-gameplay` skill):
+  - Owns `Source/`, `Config/`, `<Project>.uproject`, level creation scripts, and `ue_pipeline.ps1 build`.
+- **`ue-asset-artist`** (uses `ue5-3d-asset-art` skill):
+  - Owns `Assets/assets_manifest.json`, `Assets/References/` (with mandatory visual QC), `candidates` + `preview.html`, `adopt`, `ue_pipeline.ps1 import`, and GPU VRAM cleanup.
 
-## Recommended Two-Phase Workflow
+## Recommended Multi-Agent Workflow
 
-1. **Phase A — Whitebox Gameplay First (`-Provider procedural`):**
-   - Author C++ gameplay/HUD (`Source/<Game>/`) and declare all required 3D assets in `<project>/Assets/assets_manifest.json`.
-   - Run `.\ue_pipeline.ps1 all -Project "<project>" -Provider procedural` to generate exact-scale `.glb` whiteboxes, compile C++ with UnrealBuildTool, and headless-import all `.glb` files into `/Game/Generated/...`.
-2. **Phase B — Real 3D Assets & Human Curation (`refs`, `candidates` & `adopt`):**
-   - Place custom reference images at `<project>/Assets/References/<id>.png`, or generate them locally for free from `assets_manifest.json` prompts via `.\ue_pipeline.ps1 refs -Project "<project>"` (SDXL-Turbo).
-   - Start `.\scripts\start_3d_server.ps1` (local CUDA Hunyuan3D-2mini on `http://127.0.0.1:8080`).
-   - Generate multiple candidates + standalone 360-degree browser comparison HTML (`preview.html`):
-     ```powershell
-     .\ue_pipeline.ps1 candidates -Project "<project>" -Id <id> -Count 3 -Provider local_http
-     ```
-   - Adopt the chosen candidate (or replace later with an externally polished `.glb` from Blender/designer):
-     ```powershell
-     .\ue_pipeline.ps1 adopt -Project "<project>" -Id <id> -Variant seed_1001
-     .\ue_pipeline.ps1 adopt -Project "<project>" -Id <id> -File "D:\Models\final.glb"
-     ```
-   - Stop the local 3D server after generation to free GPU VRAM before launching Unreal Editor.
-
-## UE 5.6 Pitfalls Already Solved (Always Apply)
-
-- **Interchange Asset Path:** UE 5.6 Interchange imports `<id>.glb` to `<ue_path>/<id>/StaticMeshes/<id>.<id>`. Always verify exact paths in `<project>/Assets/import_report.json`.
-- **DefaultEngine.ini:** Always include DX12 + SM6 (`DefaultGraphicsRHI=DefaultGraphicsRHI_DX12`, `+D3D12TargetedShaderFormats=PCD3D_SM6`) and `r.AllowStaticLighting=False` under `[/Script/Engine.RendererSettings]` so Nanite/SM6 and runtime-spawned arenas produce zero editor warnings.
-- **Dynamic AI Pawns:** Always set `AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;` on `ACharacter` classes spawned via `World->SpawnActor` so `AddMovementInput()` works.
-- **Live Coding Lock:** UnrealBuildTool refuses to build while Unreal Editor is open with Live Coding active; ask the user to close Unreal Editor before running `ue_pipeline.ps1 build`.
+1. **Agree on Asset ID Contract First:** Define the `id` list and dimensions in `Assets/assets_manifest.json` so both agents work against the same contract (`/Game/Generated/.../<id>/StaticMeshes/<id>.<id>`).
+2. **Phase A — Parallel Whitebox + Gameplay:**
+   - Run `ue-asset-artist` (`-Provider procedural`) and `ue-gameplay-engineer` (`Source/` + `build`) in parallel, then headless-import whiteboxes so gameplay is immediately playable.
+3. **Phase B — Real 3D Assets + Human Curation:**
+   - Delegate to `ue-asset-artist` to run `refs` -> **mandatory visual QC** -> `candidates` (`preview.html`) or `generate -Provider local_http` -> stop 3D server -> `import`.
+   - Present `preview.html` to the human when curating hero assets, then run `adopt` on the chosen variant or external `.glb`.
+4. **Optional Design Gate:** If the `design-driven-dev` plugin is enabled, run its independent `reviewer-*` subagents on `docs/design/<feature>/` before Phase A implementation.

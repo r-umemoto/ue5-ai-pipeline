@@ -103,19 +103,25 @@ sequenceDiagram
 
 ```text
 ue5-ai-pipeline/
+├── plugin.json                       # Antigravity オンデマンドプラグイン定義（常駐ルールなし）
 ├── ue_pipeline.ps1                   # 統一CLIエントリポイント
 ├── .env.example                      # UE_ROOT / LOCAL_3D_AI_URL 設定見本
 ├── docs/
 │   ├── architecture.md               # 本ドキュメント
 │   └── usage.md                      # 導入・運用ガイド
-├── scripts/
-│   ├── generate_ref_images.py        # ローカル無料 Text-to-Image (SDXL-Turbo)
-│   ├── generate_3d.py                # 3D生成CLI (procedural / local_http + trimesh正規化)
-│   ├── manage_candidates.py          # 複数候補生成・360度プレビューHTML・採用台帳
-│   ├── ue_import_assets.py           # UE 5.6 ヘッドレス Python 自動インポータ
-│   ├── setup_hunyuan3d.ps1           # 独立仮想環境＆PyTorch CUDA＆Hunyuan3D-2構築
-│   ├── start_3d_server.ps1           # ローカル 3D API サーバー起動
-│   └── register_agy_skill.ps1        # Antigravity オンデマンドスキル参照登録
-└── skills/
-    └── ue5-game-pipeline/SKILL.md    # AIエージェント向けオンデマンド手順書
+├── agents/                           # 責務分離された専門サブエージェント群
+│   ├── ue-gameplay-engineer.md       # UE 5.6 C++・AI・HUD・レベル・ビルド専任
+│   └── ue-asset-artist.md            # manifest・参照画像目視検品・3D生成・プレビュー＆採用専任
+├── skills/                           # 役割別のオンデマンド手順書
+│   ├── ue5-game-pipeline/SKILL.md    # 統括コーディネータ用
+│   ├── ue5-cpp-gameplay/SKILL.md     # C++実装・UE 5.6標準知識
+│   └── ue5-3d-asset-art/SKILL.md     # 3D生成・目視検品・VRAM管理
+└── scripts/
+    ├── generate_ref_images.py        # ローカル無料 Text-to-Image (SDXL-Turbo)
+    ├── generate_3d.py                # 3D生成CLI (procedural / local_http + trimesh正規化)
+    ├── manage_candidates.py          # 複数候補生成・360度プレビューHTML・採用台帳
+    ├── ue_import_assets.py           # UE 5.6 ヘッドレス Python 自動インポータ
+    ├── setup_hunyuan3d.ps1           # 独立仮想環境＆PyTorch CUDA＆Hunyuan3D-2構築
+    ├── start_3d_server.ps1           # ローカル 3D API サーバー起動
+    └── register_agy_skill.ps1        # Antigravity plugins.json 参照登録（コピー不要）
 ```

@@ -1,18 +1,23 @@
 <#
 .SYNOPSIS
-  Register this repository's skills/ directory in ~/.gemini/config/skills.json
-  so Antigravity discovers the ue5-game-pipeline skill on demand without copying files.
+  Register this repository as an on-demand Antigravity plugin in
+  ~/.gemini/config/plugins.json without copying files (exposes skills/ and agents/,
+  with zero always-on rules so non-game conversations are unaffected).
 #>
 $ErrorActionPreference = "Stop"
 $PipelineRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
-$SkillsDir = (Join-Path $PipelineRoot "skills").Replace('\', '/')
+$ParentDir = (Split-Path -Parent $PipelineRoot).Replace('\', '/')
+$PluginDirName = Split-Path -Leaf $PipelineRoot
+
 $ConfigDir = Join-Path $env:USERPROFILE ".gemini\config"
+$PluginsJson = Join-Path $ConfigDir "plugins.json"
 $SkillsJson = Join-Path $ConfigDir "skills.json"
 
 New-Item -ItemType Directory -Path $ConfigDir -Force | Out-Null
 
-if (Test-Path -LiteralPath $SkillsJson) {
-    $data = Get-Content -LiteralPath $SkillsJson -Raw | ConvertFrom-Json
+# Register plugin entry in plugins.json (one-level scan with include_only)
+if (Test-Path -LiteralPath $PluginsJson) {
+    $data = Get-Content -LiteralPath $PluginsJson -Raw | ConvertFrom-Json
     $entries = @()
     if ($data.entries) { $entries = @($data.entries) }
 } else {
@@ -22,21 +27,44 @@ if (Test-Path -LiteralPath $SkillsJson) {
 
 $exists = $false
 foreach ($e in $entries) {
-    if ($e.path -and ($e.path.Replace('\', '/').TrimEnd('/') -ieq $SkillsDir.TrimEnd('/'))) {
-        $exists = $true
-        break
+    if ($e.path -and ($e.path.Replace('\', '/').TrimEnd('/') -ieq $ParentDir.TrimEnd('/'))) {
+        if ($e.include_only -and ($e.include_only -contains $PluginDirName)) {
+            $exists = $true
+            break
+        }
     }
 }
 
 if (-not $exists) {
-    $entries += [pscustomobject]@{ path = $SkillsDir }
+    $entries += [pscustomobject]@{
+        path         = $ParentDir
+        include_only = @($PluginDirName)
+    }
     $outObj = [ordered]@{}
     if ($data.PSObject.Properties.Name -contains "inherits") {
         $outObj["inherits"] = $data.inherits
     }
     $outObj["entries"] = $entries
-    ($outObj | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $SkillsJson -Encoding UTF8
-    Write-Output "Registered '$SkillsDir' in $SkillsJson"
+    ($outObj | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $PluginsJson -Encoding UTF8
+    Write-Output "Registered plugin '$PluginDirName' (from '$ParentDir') in $PluginsJson"
 } else {
-    Write-Output "Already registered '$SkillsDir' in $SkillsJson"
+    Write-Output "Already registered plugin '$PluginDirName' in $PluginsJson"
+}
+
+# Remove older loose skills.json entry if it points to this repo's skills/ to avoid duplicates
+$OldSkillsPath = (Join-Path $PipelineRoot "skills").Replace('\', '/')
+if (Test-Path -LiteralPath $SkillsJson) {
+    $sData = Get-Content -LiteralPath $SkillsJson -Raw | ConvertFrom-Json
+    if ($sData.entries) {
+        $kept = @($sData.entries | Where-Object { $_.path.Replace('\', '/').TrimEnd('/') -ine $OldSkillsPath.TrimEnd('/') })
+        if ($kept.Count -ne @($sData.entries).Count) {
+            if ($kept.Count -eq 0 -and -not ($sData.PSObject.Properties.Name -contains "inherits")) {
+                Remove-Item -LiteralPath $SkillsJson -Force
+                Write-Output "Cleaned up redundant loose entry in $SkillsJson"
+            } else {
+                @{ entries = $kept } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $SkillsJson -Encoding UTF8
+                Write-Output "Removed redundant loose entry from $SkillsJson"
+            }
+        }
+    }
 }
