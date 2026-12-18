@@ -77,7 +77,7 @@ def build_cylinder_mesh(radius_m: float, height_m: float, segments: int = 20) ->
     normals: list[tuple[float, float, float]] = []
     indices: list[int] = []
 
-    # Side wall
+    # Side wall (counter-clockwise outward winding in right-handed glTF Y-up)
     for i in range(segments):
         a0 = 2.0 * math.pi * i / segments
         a1 = 2.0 * math.pi * ((i + 1) % segments) / segments
@@ -91,7 +91,7 @@ def build_cylinder_mesh(radius_m: float, height_m: float, segments: int = 20) ->
             (radius_m * c0, height_m, radius_m * s0),
         ])
         normals.extend([(c0, 0.0, s0), (c1, 0.0, s1), (c1, 0.0, s1), (c0, 0.0, s0)])
-        indices.extend([base, base + 1, base + 2, base, base + 2, base + 3])
+        indices.extend([base, base + 2, base + 1, base, base + 3, base + 2])
 
     # Top cap
     top_center = len(positions)
