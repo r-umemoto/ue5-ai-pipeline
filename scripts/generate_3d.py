@@ -254,7 +254,7 @@ def find_reference_image(project_dir: Path, asset: dict[str, Any]) -> Path:
 
 
 def normalize_glb_with_trimesh(glb_path: Path, target_height_cm: float) -> None:
-    """Scale mesh to target_height_cm (in glTF meters) and place bottom-center pivot at (0, 0, 0)."""
+    """Remove detached floating debris, scale to target_height_cm (meters), and place bottom-center pivot at (0, 0, 0)."""
     try:
         import trimesh  # type: ignore
     except ImportError:
@@ -262,6 +262,16 @@ def normalize_glb_with_trimesh(glb_path: Path, target_height_cm: float) -> None:
         return
 
     scene_or_mesh = trimesh.load(str(glb_path), force="mesh")
+
+    # Strip disconnected floating debris by keeping the single largest connected mesh component
+    if hasattr(scene_or_mesh, "split"):
+        parts = scene_or_mesh.split(only_watertight=False)
+        if len(parts) > 1:
+            parts.sort(key=lambda m: len(m.faces), reverse=True)
+            removed = len(parts) - 1
+            scene_or_mesh = parts[0]
+            print(f"[generate_3d] Removed {removed} detached floater component(s); kept main mesh ({len(scene_or_mesh.faces)} faces)")
+
     bounds = scene_or_mesh.bounds
     if bounds is None:
         return

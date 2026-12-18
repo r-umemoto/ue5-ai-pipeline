@@ -67,11 +67,24 @@ def main() -> int:
 
     for idx, (asset, out_path) in enumerate(todo):
         base_prompt = str(asset.get("prompt", asset["id"])).strip()
-        full_prompt = (
-            f"{base_prompt}, single centered 3D game asset, full object visible, "
-            f"three-quarter front view, pure solid white background, studio lighting, clean silhouette"
-        )
-        seed = int(asset.get("seed", 1234 + idx))
+        # Strip terms that cause diffusion models to output multi-view character sheets
+        for bad in ("T-pose", "t-pose", "character sheet", "turnaround", "game ready 3D model", "3D model"):
+            base_prompt = base_prompt.replace(bad, "")
+        base_prompt = " ".join(base_prompt.split()).strip(" ,")
+        category = str(asset.get("category", "")).lower()
+        if category == "character":
+            full_prompt = (
+                f"a solo collectible toy figurine of {base_prompt}, "
+                f"single isolated figure standing upright in the exact center, full body head to feet, "
+                f"front view, pure flat white background, studio product photo"
+            )
+        else:
+            full_prompt = (
+                f"a solo miniature product photo of {base_prompt}, "
+                f"single centered object, three-quarter front view, "
+                f"pure flat white background, studio lighting, clean silhouette"
+            )
+        seed = int(asset.get("seed", 2026 + idx))
         gen = torch.Generator(device=device).manual_seed(seed)
         print(f"[refs] Generating {out_path.name} (seed={seed}) ...")
         image = pipe(
