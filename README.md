@@ -35,6 +35,21 @@ Requires an NVIDIA GPU (tested on RTX 4070 Ti SUPER 16GB VRAM). All weights and 
 .\ue_pipeline.ps1 import -Project "D:\workspace\ue5-onigokko"
 ```
 
+## Human-in-the-Loop Curation (`candidates` & `adopt`)
+
+Generate multiple variants, visually inspect them in a standalone 360-degree browser preview (`preview.html`), then adopt either a generated candidate or an externally polished `.glb` without touching game code:
+
+```powershell
+# 1. Generate 3 seed variants + Assets/Candidates/<id>/preview.html
+.\ue_pipeline.ps1 candidates -Project "D:\workspace\ue5-onigokko" -Id char_oni -Count 3 -Provider local_http
+
+# 2A. Adopt a chosen candidate (auto-normalizes height/pivot + imports into UE5)
+.\ue_pipeline.ps1 adopt -Project "D:\workspace\ue5-onigokko" -Id char_oni -Variant seed_1001
+
+# 2B. Or replace later with an externally polished .glb (Blender / external pipeline)
+.\ue_pipeline.ps1 adopt -Project "D:\workspace\ue5-onigokko" -Id char_oni -File "D:\Models\oni_final.glb"
+```
+
 ## Architecture
 
 - **`Assets/assets_manifest.json`** (in each game repo): Game-agnostic contract declaring required 3D assets (`id`, `category`, `prompt`, `shape`, `target_height_cm`, `color_hex`, `ue_path`).

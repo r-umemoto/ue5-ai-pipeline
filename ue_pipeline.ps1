@@ -7,7 +7,7 @@
 #>
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet("generate", "build", "import", "all")]
+    [ValidateSet("generate", "build", "import", "all", "candidates", "adopt")]
     [string]$Command,
 
     [Parameter(Mandatory = $true)]
@@ -20,6 +20,18 @@ param(
     [string]$Configuration = "Development",
 
     [string]$Only,
+
+    [string]$Id,
+
+    [int]$Count = 3,
+
+    [int]$BaseSeed = 1000,
+
+    [string]$Variant,
+
+    [string]$File,
+
+    [switch]$NoImport,
 
     [string]$UeRoot
 )
@@ -119,10 +131,46 @@ function Invoke-Import {
     }
 }
 
+function Invoke-Candidates {
+    if (-not $Id) { throw "Command 'candidates' requires -Id <asset_id>." }
+    Write-Host "`n=== Generating $Count Candidates for '$Id' (provider: $Provider) ==="
+    $script = Join-Path $PipelineRoot "scripts\manage_candidates.py"
+    if ($dotEnv.ContainsKey("LOCAL_3D_AI_URL") -and -not $env:LOCAL_3D_AI_URL) {
+        $env:LOCAL_3D_AI_URL = $dotEnv["LOCAL_3D_AI_URL"]
+    }
+    $pyExe = $uePython
+    $venvPy = Join-Path $PipelineRoot ".venv-3d\Scripts\python.exe"
+    if (Test-Path -LiteralPath $venvPy) { $pyExe = $venvPy }
+
+    & $pyExe $script candidates --project $projectDir --id $Id --count $Count --base-seed $BaseSeed --provider $Provider
+    if ($LASTEXITCODE -ne 0) { throw "Candidate generation failed (exit code $LASTEXITCODE)." }
+}
+
+function Invoke-Adopt {
+    if (-not $Id) { throw "Command 'adopt' requires -Id <asset_id>." }
+    Write-Host "`n=== Adopting 3D Asset for '$Id' ==="
+    $script = Join-Path $PipelineRoot "scripts\manage_candidates.py"
+    $pyExe = $uePython
+    $venvPy = Join-Path $PipelineRoot ".venv-3d\Scripts\python.exe"
+    if (Test-Path -LiteralPath $venvPy) { $pyExe = $venvPy }
+
+    $adoptArgs = @($script, "adopt", "--project", $projectDir, "--id", $Id)
+    if ($Variant) { $adoptArgs += @("--variant", $Variant) }
+    if ($File)    { $adoptArgs += @("--file", $File) }
+    & $pyExe @adoptArgs
+    if ($LASTEXITCODE -ne 0) { throw "Asset adoption failed (exit code $LASTEXITCODE)." }
+
+    if (-not $NoImport) {
+        Invoke-Import
+    }
+}
+
 switch ($Command) {
-    "generate" { Invoke-Generate }
-    "build"    { Invoke-Build }
-    "import"   { Invoke-Import }
+    "generate"   { Invoke-Generate }
+    "build"      { Invoke-Build }
+    "import"     { Invoke-Import }
+    "candidates" { Invoke-Candidates }
+    "adopt"      { Invoke-Adopt }
     "all" {
         Invoke-Generate
         Invoke-Build
