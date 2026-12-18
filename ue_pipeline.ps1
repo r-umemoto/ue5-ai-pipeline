@@ -1,0 +1,124 @@
+<#
+.SYNOPSIS
+  Game-agnostic UE5 AI development pipeline CLI.
+
+.EXAMPLE
+  .\ue_pipeline.ps1 all -Project "D:\workspace\ue5-onigokko"
+#>
+param(
+    [Parameter(Mandatory = $true, Position = 0)]
+    [ValidateSet("generate", "build", "import", "all")]
+    [string]$Command,
+
+    [Parameter(Mandatory = $true)]
+    [string]$Project,
+
+    [ValidateSet("procedural", "local_http")]
+    [string]$Provider = "procedural",
+
+    [ValidateSet("Development", "DebugGame", "Shipping")]
+    [string]$Configuration = "Development",
+
+    [string]$UeRoot
+)
+
+$ErrorActionPreference = "Stop"
+$PipelineRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+
+function Load-DotEnv {
+    param([string]$EnvPath)
+    $map = @{}
+    if (Test-Path -LiteralPath $EnvPath) {
+        foreach ($line in Get-Content -LiteralPath $EnvPath) {
+            $t = $line.Trim()
+            if ($t -eq "" -or $t.StartsWith("#")) { continue }
+            $idx = $t.IndexOf("=")
+            if ($idx -gt 0) {
+                $k = $t.Substring(0, $idx).Trim()
+                $v = $t.Substring($idx + 1).Trim().Trim('"').Trim("'")
+                $map[$k] = $v
+            }
+        }
+    }
+    return $map
+}
+
+function Resolve-UeRoot {
+    param([string]$Explicit, [hashtable]$DotEnv)
+    if ($Explicit -and (Test-Path -LiteralPath $Explicit)) { return $Explicit }
+    if ($env:UE_ROOT -and (Test-Path -LiteralPath $env:UE_ROOT)) { return $env:UE_ROOT }
+    if ($DotEnv.ContainsKey("UE_ROOT") -and (Test-Path -LiteralPath $DotEnv["UE_ROOT"])) { return $DotEnv["UE_ROOT"] }
+
+    foreach ($cand in @(
+        "C:\Program Files\Epic Games\UE_5.6",
+        "D:\Epic Games\UE_5.6",
+        "C:\Program Files\Epic Games\UE_5.5"
+    )) {
+        if (Test-Path -LiteralPath $cand) { return $cand }
+    }
+    throw "Could not locate Unreal Engine installation. Set UE_ROOT environment variable or create .env from .env.example."
+}
+
+$dotEnv = Load-DotEnv -EnvPath (Join-Path $PipelineRoot ".env")
+$ueDir = Resolve-UeRoot -Explicit $UeRoot -DotEnv $dotEnv
+$projectDir = (Resolve-Path -LiteralPath $Project).Path
+$uprojectFiles = @(Get-ChildItem -LiteralPath $projectDir -Filter "*.uproject" -File)
+if ($uprojectFiles.Count -eq 0) {
+    throw "No .uproject file found in $projectDir"
+}
+$uprojectFile = $uprojectFiles[0].FullName
+$projectName = [System.IO.Path]::GetFileNameWithoutExtension($uprojectFile)
+
+$uePython = Join-Path $ueDir "Engine\Binaries\ThirdParty\Python3\Win64\python.exe"
+$ueBuildBat = Join-Path $ueDir "Engine\Build\BatchFiles\Build.bat"
+$ueEditorCmd = Join-Path $ueDir "Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
+
+Write-Host "[ue-pipeline] UE_ROOT : $ueDir"
+Write-Host "[ue-pipeline] Project : $uprojectFile ($projectName)"
+
+function Invoke-Generate {
+    Write-Host "`n=== [1/3] Generating 3D Assets (provider: $Provider) ==="
+    $genScript = Join-Path $PipelineRoot "scripts\generate_3d.py"
+    if ($dotEnv.ContainsKey("LOCAL_3D_AI_URL") -and -not $env:LOCAL_3D_AI_URL) {
+        $env:LOCAL_3D_AI_URL = $dotEnv["LOCAL_3D_AI_URL"]
+    }
+    & $uePython $genScript --project $projectDir --provider $Provider
+    if ($LASTEXITCODE -ne 0) { throw "3D asset generation failed (exit code $LASTEXITCODE)." }
+}
+
+function Invoke-Build {
+    Write-Host "`n=== [2/3] Building UE5 C++ Target (${projectName}Editor Win64 $Configuration) ==="
+    & $ueBuildBat "${projectName}Editor" Win64 $Configuration "-Project=$uprojectFile" -WaitMutex -FromMsBuild
+    if ($LASTEXITCODE -ne 0) { throw "UE5 C++ build failed (exit code $LASTEXITCODE)." }
+}
+
+function Invoke-Import {
+    Write-Host "`n=== [3/3] Importing Generated Assets into UE5 (Headless Python) ==="
+    $impScript = Join-Path $PipelineRoot "scripts\ue_import_assets.py"
+    $env:UE_PIPELINE_PROJECT_DIR = $projectDir
+    & $ueEditorCmd $uprojectFile -run=pythonscript "-script=$impScript" -unattended -nop4 -nosplash -NullRHI
+    if ($LASTEXITCODE -ne 0) { throw "UE5 Python asset import failed (exit code $LASTEXITCODE)." }
+
+    $reportPath = Join-Path $projectDir "Assets\import_report.json"
+    if (-not (Test-Path -LiteralPath $reportPath)) {
+        throw "Import finished without producing $reportPath"
+    }
+    $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+    Write-Host "[ue-pipeline] Import report: $($report.imported_count)/$($report.total_count) assets imported."
+    if ($report.failed_count -gt 0) {
+        throw "One or more assets failed to import. See $reportPath"
+    }
+}
+
+switch ($Command) {
+    "generate" { Invoke-Generate }
+    "build"    { Invoke-Build }
+    "import"   { Invoke-Import }
+    "all" {
+        Invoke-Generate
+        Invoke-Build
+        Invoke-Import
+    }
+}
+
+Write-Host "`n[ue-pipeline] Command '$Command' completed successfully."

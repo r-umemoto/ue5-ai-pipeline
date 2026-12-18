@@ -1,0 +1,12 @@
+# Environment
+.env
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
