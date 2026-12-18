@@ -89,15 +89,36 @@ flowchart LR
 
 ---
 
-## 検証済み動作環境
+## 動作環境・依存ツール＆ライブラリ
+
+### 検証済み動作環境
 
 | 項目 | 検証済み構成 |
 | :--- | :--- |
-| **OS** | Windows 11 (64-bit) / PowerShell (`pwsh`) |
-| **Game Engine** | Unreal Engine 5.6.1 (DirectX 12 / SM6 / Interchange / PythonScriptPlugin) |
-| **C++ Toolchain** | Visual Studio Build Tools 2022 (MSVC 14.38) |
-| **GPU** | NVIDIA GeForce RTX 4070 Ti SUPER (16GB VRAM) |
-| **Local AI Runtime** | Python 3.11 / PyTorch 2.6.0+cu124 / diffusers 0.32.2 / transformers 4.49.0 / trimesh |
+| **OS / Shell** | Windows 11 (64-bit) / PowerShell 7 (`pwsh`) |
+| **Game Engine** | Unreal Engine 5.6.1 (DirectX 12 / SM6 / Interchange) |
+| **C++ Toolchain** | Visual Studio Build Tools 2022 (MSVC 14.38 + Windows SDK) |
+| **GPU（ローカルAI利用時）** | NVIDIA GeForce RTX 4070 Ti SUPER (VRAM 16GB / CUDA 12.4) |
+| **空きディスク容量** | 約 20GB 以上（ローカルAI利用時の `.venv-3d`・モデルキャッシュ `.cache/` 用） |
+
+### 依存ツール（全モード共通）
+- **Unreal Engine 5.6+**：`UnrealBuildTool`、`UnrealEditor-Cmd.exe`、同梱 `Python 3.11.8`、標準プラグイン（`PythonScriptPlugin` / `EditorScriptingUtilities` / `Interchange`）
+- **Git**：リポジトリ管理および `Hunyuan3D-2` 取得用
+- ※ **白箱モード（`-Provider procedural`）は外部 Python ライブラリ不要**（Python 標準ライブラリのみで `.glb` を生成）
+
+### 依存ライブラリ＆AIモデル（ローカル無料 3D AI モード：`setup_hunyuan3d.ps1` で `.venv-3d` に自動導入）
+
+| ライブラリ / モデル | 用途 | 検証済みバージョン / 備考 |
+| :--- | :--- | :--- |
+| **PyTorch / torchvision** | CUDA GPU 推論基盤 | `torch 2.6.0+cu124` / `torchvision 0.21.0+cu124` |
+| **diffusers / transformers** | 画像・3D 拡散モデル推論 | `diffusers 0.32.2` / `transformers 4.49.0` / `huggingface-hub <1.0` |
+| **Tencent/Hunyuan3D-2** | ローカル Image-to-3D API サーバー | `tencent/Hunyuan3D-2mini`（`fastapi` / `uvicorn`） |
+| **stabilityai/sdxl-turbo** | ローカル Text-to-Image 参照画像生成 | 4ステップ高速推論（FP16） |
+| **rembg** | 参照画像の自動背景透過 | `Hunyuan3D-2` 内部前処理（`onnxruntime`） |
+| **trimesh** | `.glb` 浮遊ゴミ除去・高さ＆原点正規化 | `trimesh 5.x` |
+| **`<model-viewer>`** | 360度比較プレビュー HTML（`candidates`） | Google Model Viewer v4.0.0（ブラウザ表示用） |
+
+> **ライセンス注記**：生成に利用する各オープンウェイトモデル（`Hunyuan3D-2`、`SDXL-Turbo` 等）は、それぞれの配布元が定めるライセンス条件に従ってご利用ください。商用案件ではプロバイダ層を商用ライセンス対応モデル／外部ツール（Blender・Tripo 3D API 等）へ差し替えて同一パイプラインで運用可能です。
 
 ---
 
