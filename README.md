@@ -19,6 +19,22 @@ Zero hardcoded project paths — pass any UE5 project directory via `-Project`.
 .\ue_pipeline.ps1 all -Project "D:\workspace\ue5-onigokko"
 ```
 
+## Free Local 3D Generation AI (Hunyuan3D-2mini, CUDA)
+
+Requires an NVIDIA GPU (tested on RTX 4070 Ti SUPER 16GB VRAM). All weights and venv files stay inside `.venv-3d/`, `.tools/`, and `.cache/` (gitignored).
+
+```powershell
+# One-time setup (isolated venv + PyTorch CUDA + Hunyuan3D-2)
+.\scripts\setup_hunyuan3d.ps1
+
+# Start local HTTP server (http://127.0.0.1:8080)
+.\scripts\start_3d_server.ps1
+
+# In another terminal, generate real 3D .glb from <project>/Assets/References/<id>.png
+.\ue_pipeline.ps1 generate -Project "D:\workspace\ue5-onigokko" -Provider local_http -Only char_oni
+.\ue_pipeline.ps1 import -Project "D:\workspace\ue5-onigokko"
+```
+
 ## Architecture
 
 - **`Assets/assets_manifest.json`** (in each game repo): Game-agnostic contract declaring required 3D assets (`id`, `category`, `prompt`, `shape`, `target_height_cm`, `color_hex`, `ue_path`).

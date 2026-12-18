@@ -1,9 +1,12 @@
-# Environment
+# Environment & local 3D AI runtime (kept out of Git)
 .env
 __pycache__/
 *.pyc
 .venv/
+.venv-3d/
 venv/
+.tools/
+.cache/
 
 # OS / Editor
 .DS_Store

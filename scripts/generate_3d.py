@@ -15,6 +15,7 @@ Supported providers:
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import math
 import os
@@ -233,27 +234,84 @@ def generate_procedural(asset: dict[str, Any], out_path: Path) -> None:
     write_glb(out_path, asset["id"], positions, normals, indices, rgba)
 
 
-def generate_local_http(asset: dict[str, Any], out_path: Path) -> None:
+def find_reference_image(project_dir: Path, asset: dict[str, Any]) -> Path:
+    explicit = asset.get("reference_image")
+    if explicit:
+        p = Path(explicit)
+        if not p.is_absolute():
+            p = project_dir / p
+        if p.is_file():
+            return p
+    ref_dir = project_dir / "Assets" / "References"
+    for ext in (".png", ".jpg", ".jpeg", ".webp"):
+        cand = ref_dir / f"{asset['id']}{ext}"
+        if cand.is_file():
+            return cand
+    raise FileNotFoundError(
+        f"Reference image not found for '{asset['id']}'. "
+        f"Place an image at {ref_dir / (asset['id'] + '.png')} (or set 'reference_image' in assets_manifest.json)."
+    )
+
+
+def normalize_glb_with_trimesh(glb_path: Path, target_height_cm: float) -> None:
+    """Scale mesh to target_height_cm (in glTF meters) and place bottom-center pivot at (0, 0, 0)."""
+    try:
+        import trimesh  # type: ignore
+    except ImportError:
+        print("[generate_3d] Note: trimesh not installed in this Python; skipping scale/pivot normalization.")
+        return
+
+    scene_or_mesh = trimesh.load(str(glb_path), force="mesh")
+    bounds = scene_or_mesh.bounds
+    if bounds is None:
+        return
+    min_pt, max_pt = bounds[0], bounds[1]
+    current_h = float(max_pt[1] - min_pt[1])
+    if current_h > 1e-6:
+        scale = (target_height_cm / 100.0) / current_h
+        scene_or_mesh.apply_scale(scale)
+        bounds = scene_or_mesh.bounds
+        min_pt, max_pt = bounds[0], bounds[1]
+
+    cx = 0.5 * float(min_pt[0] + max_pt[0])
+    cz = 0.5 * float(min_pt[2] + max_pt[2])
+    min_y = float(min_pt[1])
+    scene_or_mesh.apply_translation([-cx, -min_y, -cz])
+    scene_or_mesh.export(str(glb_path))
+    print(f"[generate_3d] Normalized scale/pivot -> height={target_height_cm}cm, bottom-center=(0,0,0)")
+
+
+def generate_local_http(project_dir: Path, asset: dict[str, Any], out_path: Path) -> None:
     url = os.environ.get("LOCAL_3D_AI_URL", "http://127.0.0.1:8080/generate")
+    ref_img = find_reference_image(project_dir, asset)
+    img_b64 = base64.b64encode(ref_img.read_bytes()).decode("ascii")
+
     payload = json.dumps(
         {
-            "id": asset["id"],
-            "prompt": asset.get("prompt", ""),
-            "target_height_cm": asset.get("target_height_cm", 100),
-            "reference_image": asset.get("reference_image"),
+            "image": img_b64,
+            "type": "glb",
+            "octree_resolution": int(asset.get("octree_resolution", 192)),
+            "num_inference_steps": int(asset.get("num_inference_steps", 5)),
+            "guidance_scale": float(asset.get("guidance_scale", 5.0)),
+            "seed": int(asset.get("seed", 1234)),
         }
     ).encode("utf-8")
+
+    print(f"[generate_3d] Sending {ref_img.name} -> {url} ...")
     req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
     with urllib.request.urlopen(req, timeout=600) as resp:
         glb_bytes = resp.read()
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(glb_bytes)
+    normalize_glb_with_trimesh(out_path, float(asset.get("target_height_cm", 100.0)))
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate 3D .glb assets from assets_manifest.json")
     parser.add_argument("--project", required=True, help="Path to UE5 project root directory")
     parser.add_argument("--provider", choices=["procedural", "local_http"], default="procedural")
+    parser.add_argument("--only", help="Optional single asset id to generate")
     args = parser.parse_args()
 
     project_dir = Path(args.project).resolve()
@@ -264,6 +322,12 @@ def main() -> int:
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assets = manifest.get("assets", [])
+    if args.only:
+        assets = [a for a in assets if a.get("id") == args.only]
+        if not assets:
+            print(f"ERROR: Asset id '{args.only}' not found in {manifest_path}", file=sys.stderr)
+            return 1
+
     out_dir = project_dir / "Assets" / "Generated"
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -273,7 +337,7 @@ def main() -> int:
         if args.provider == "procedural":
             generate_procedural(asset, out_path)
         elif args.provider == "local_http":
-            generate_local_http(asset, out_path)
+            generate_local_http(project_dir, asset, out_path)
         print(f"[generate_3d] Generated ({args.provider}): {out_path} ({out_path.stat().st_size} bytes)")
 
     print(f"[generate_3d] Completed {len(assets)} assets.")

@@ -19,6 +19,8 @@ param(
     [ValidateSet("Development", "DebugGame", "Shipping")]
     [string]$Configuration = "Development",
 
+    [string]$Only,
+
     [string]$UeRoot
 )
 
@@ -82,7 +84,14 @@ function Invoke-Generate {
     if ($dotEnv.ContainsKey("LOCAL_3D_AI_URL") -and -not $env:LOCAL_3D_AI_URL) {
         $env:LOCAL_3D_AI_URL = $dotEnv["LOCAL_3D_AI_URL"]
     }
-    & $uePython $genScript --project $projectDir --provider $Provider
+    $pyExe = $uePython
+    $venvPy = Join-Path $PipelineRoot ".venv-3d\Scripts\python.exe"
+    if ($Provider -eq "local_http" -and (Test-Path -LiteralPath $venvPy)) {
+        $pyExe = $venvPy
+    }
+    $genArgs = @($genScript, "--project", $projectDir, "--provider", $Provider)
+    if ($Only) { $genArgs += @("--only", $Only) }
+    & $pyExe @genArgs
     if ($LASTEXITCODE -ne 0) { throw "3D asset generation failed (exit code $LASTEXITCODE)." }
 }
 
