@@ -23,8 +23,8 @@ The CLI entrypoint is located two directories up from this `SKILL.md`:
 1. **Phase A — Whitebox Gameplay First (`-Provider procedural`):**
    - Author C++ gameplay/HUD (`Source/<Game>/`) and declare all required 3D assets in `<project>/Assets/assets_manifest.json`.
    - Run `.\ue_pipeline.ps1 all -Project "<project>" -Provider procedural` to generate exact-scale `.glb` whiteboxes, compile C++ with UnrealBuildTool, and headless-import all `.glb` files into `/Game/Generated/...`.
-2. **Phase B — Real 3D Assets & Human Curation (`candidates` & `adopt`):**
-   - Place reference images at `<project>/Assets/References/<id>.png`.
+2. **Phase B — Real 3D Assets & Human Curation (`refs`, `candidates` & `adopt`):**
+   - Place custom reference images at `<project>/Assets/References/<id>.png`, or generate them locally for free from `assets_manifest.json` prompts via `.\ue_pipeline.ps1 refs -Project "<project>"` (SDXL-Turbo).
    - Start `.\scripts\start_3d_server.ps1` (local CUDA Hunyuan3D-2mini on `http://127.0.0.1:8080`).
    - Generate multiple candidates + standalone 360-degree browser comparison HTML (`preview.html`):
      ```powershell

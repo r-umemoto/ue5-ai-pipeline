@@ -27,6 +27,9 @@ Requires an NVIDIA GPU (tested on RTX 4070 Ti SUPER 16GB VRAM). All weights and 
 # One-time setup (isolated venv + PyTorch CUDA + Hunyuan3D-2)
 .\scripts\setup_hunyuan3d.ps1
 
+# Optional: Generate studio reference PNGs locally from manifest prompts (SDXL-Turbo, free)
+.\ue_pipeline.ps1 refs -Project "D:\workspace\ue5-onigokko"
+
 # Start local HTTP server (http://127.0.0.1:8080)
 .\scripts\start_3d_server.ps1
 

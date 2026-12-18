@@ -7,7 +7,7 @@
 #>
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet("generate", "build", "import", "all", "candidates", "adopt")]
+    [ValidateSet("refs", "generate", "build", "import", "all", "candidates", "adopt")]
     [string]$Command,
 
     [Parameter(Mandatory = $true)]
@@ -32,6 +32,8 @@ param(
     [string]$File,
 
     [switch]$NoImport,
+
+    [switch]$Force,
 
     [string]$UeRoot
 )
@@ -165,7 +167,25 @@ function Invoke-Adopt {
     }
 }
 
+function Invoke-Refs {
+    Write-Host "`n=== Generating Local Studio Reference Images (SDXL-Turbo) ==="
+    $script = Join-Path $PipelineRoot "scripts\generate_ref_images.py"
+    $venvPy = Join-Path $PipelineRoot ".venv-3d\Scripts\python.exe"
+    if (-not (Test-Path -LiteralPath $venvPy)) {
+        throw "3D AI venv not found. Run .\scripts\setup_hunyuan3d.ps1 first."
+    }
+    $env:HF_HOME = Join-Path $PipelineRoot ".cache\huggingface"
+    New-Item -ItemType Directory -Path $env:HF_HOME -Force | Out-Null
+
+    $refArgs = @($script, "--project", $projectDir)
+    if ($Only)  { $refArgs += @("--only", $Only) }
+    if ($Force) { $refArgs += "--force" }
+    & $venvPy @refArgs
+    if ($LASTEXITCODE -ne 0) { throw "Reference image generation failed (exit code $LASTEXITCODE)." }
+}
+
 switch ($Command) {
+    "refs"       { Invoke-Refs }
     "generate"   { Invoke-Generate }
     "build"      { Invoke-Build }
     "import"     { Invoke-Import }
