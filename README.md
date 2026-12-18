@@ -50,6 +50,16 @@ Generate multiple variants, visually inspect them in a standalone 360-degree bro
 .\ue_pipeline.ps1 adopt -Project "D:\workspace\ue5-onigokko" -Id char_oni -File "D:\Models\oni_final.glb"
 ```
 
+## Antigravity Skill Integration (On-Demand, Non-Intrusive)
+
+Register this repository's `skills/` directory in `~/.gemini/config/skills.json` without copying files:
+
+```powershell
+.\scripts\register_agy_skill.ps1
+```
+
+Because it is registered as an on-demand **Skill** (not an always-on Rule), it has zero effect on non-game conversations and automatically activates whenever you ask Antigravity to build or iterate on a UE5 game.
+
 ## Architecture
 
 - **`Assets/assets_manifest.json`** (in each game repo): Game-agnostic contract declaring required 3D assets (`id`, `category`, `prompt`, `shape`, `target_height_cm`, `color_hex`, `ue_path`).
