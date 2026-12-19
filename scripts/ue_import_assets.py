@@ -54,6 +54,30 @@ def main():
 
         imported_paths = list(task.imported_object_paths) if task.imported_object_paths else []
         if imported_paths:
+            # Post-process imported StaticMeshes: disable Nanite (avoids M_Default bUsedWithNanite warning)
+            # and ensure simple collision exists for gameplay props/obstacles.
+            collision_mode = str(item.get("collision", "SimpleBox" if str(item.get("category", "")).lower() == "prop" else "None")).lower()
+            for obj_path in imported_paths:
+                asset_obj = unreal.EditorAssetLibrary.load_asset(obj_path)
+                if isinstance(asset_obj, unreal.StaticMesh):
+                    try:
+                        nanite_settings = asset_obj.get_editor_property("nanite_settings")
+                        if nanite_settings and nanite_settings.enabled:
+                            nanite_settings.enabled = False
+                            asset_obj.set_editor_property("nanite_settings", nanite_settings)
+                    except Exception:
+                        pass
+                    if collision_mode in ("simplebox", "box", "convex"):
+                        try:
+                            static_mesh_subsys = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+                            if collision_mode == "convex":
+                                static_mesh_subsys.set_convex_decomposition_collisions(asset_obj, 4, 16, 100000)
+                            else:
+                                static_mesh_subsys.add_simple_collisions(asset_obj, unreal.ScriptingCollisionShapeType.BOX)
+                        except Exception as exc:
+                            unreal.log_warning(f"[ue_import] Collision setup skipped for {asset_id}: {exc}")
+                    unreal.EditorAssetLibrary.save_loaded_asset(asset_obj)
+
             imported_count += 1
             unreal.log(f"[ue_import] Imported {asset_id} -> {imported_paths}")
             results.append({"id": asset_id, "status": "imported", "ue_objects": imported_paths})

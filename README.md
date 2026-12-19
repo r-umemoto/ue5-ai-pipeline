@@ -155,6 +155,6 @@ flowchart LR
 ## 今後の拡張ロードマップ
 
 - [x] Hunyuan3D-2 テクスチャ合成（`paint` コマンド：16GB VRAM 向け CPU オフロード＋4万ポリゴン最適化＋UE PBR マテリアル自動インポート）
-- [ ] `assets_manifest.json` の指定に応じた UE5 コリジョン（SimpleBox / Convex）自動生成
+- [x] `assets_manifest.json` の指定に応じた UE5 コリジョン（SimpleBox / Convex）自動生成＆Nanite警告防止
 - [ ] キャラクター向け Auto-Rig ＋ UE 5.6 IK Retargeter 連携によるアニメーション自動適用
 - [ ] マルチエンジン対応（アセット生成・正規化・360度選定層を共通化し、Unity 向け `Unity -batchmode` / `glTFast` 接続アダプタを追加）
