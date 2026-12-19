@@ -67,14 +67,25 @@ def main():
                             asset_obj.set_editor_property("nanite_settings", nanite_settings)
                     except Exception:
                         pass
-                    if collision_mode in ("simplebox", "box", "convex"):
+                    if collision_mode in ("simplebox", "box", "convex", "complex"):
                         try:
-                            static_mesh_subsys = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
-                            static_mesh_subsys.remove_collisions(asset_obj)
-                            if collision_mode == "convex":
-                                static_mesh_subsys.set_convex_decomposition_collisions(asset_obj, 8, 16, 100000)
+                            if collision_mode == "complex":
+                                body_setup = asset_obj.get_editor_property("body_setup")
+                                if body_setup:
+                                    body_setup.set_editor_property(
+                                        "collision_trace_flag",
+                                        unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE,
+                                    )
+                                    unreal.log(f"[ue_import] Applied ComplexAsSimple collision -> {asset_id}")
                             else:
-                                static_mesh_subsys.add_simple_collisions(asset_obj, unreal.ScriptingCollisionShapeType.BOX)
+                                sm_lib = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem) or unreal.EditorStaticMeshLibrary
+                                sm_lib.remove_collisions(asset_obj)
+                                if collision_mode == "convex":
+                                    sm_lib.set_convex_decomposition_collisions(asset_obj, 8, 16, 100000)
+                                    unreal.log(f"[ue_import] Applied 8-hull Convex collision -> {asset_id}")
+                                else:
+                                    sm_lib.add_simple_collisions(asset_obj, unreal.ScriptingCollisionShapeType.BOX)
+                                    unreal.log(f"[ue_import] Applied SimpleBox collision -> {asset_id}")
                         except Exception as exc:
                             unreal.log_warning(f"[ue_import] Collision setup skipped for {asset_id}: {exc}")
                     unreal.EditorAssetLibrary.save_loaded_asset(asset_obj)
