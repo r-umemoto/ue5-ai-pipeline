@@ -19,10 +19,12 @@ Use this skill when the user asks to create or iterate on an Unreal Engine 5.6+ 
 
 ## Recommended Multi-Agent Workflow
 
-1. **Agree on Asset ID Contract First:** Define the `id` list and dimensions in `Assets/assets_manifest.json` so both agents work against the same contract (`/Game/Generated/.../<id>/StaticMeshes/<id>.<id>`).
+1. **Agree on Asset ID Contract First:** Define the `id` list and dimensions in `Assets/assets_manifest.json` so both agents work against the same contract:
+   - Static props: `/Game/Generated/.../<id>/StaticMeshes/<id>.<id>`
+   - Rigged characters (after `rig`): `/Game/Generated/.../<id>/<id>.<id>` (`USkeletalMesh`) + `<id>_Anim_CharacterRig_Idle` / `<id>_Anim_CharacterRig_Run` (`UAnimSequence`)
 2. **Phase A — Parallel Whitebox + Gameplay:**
    - Run `ue-asset-artist` (`-Provider procedural`) and `ue-gameplay-engineer` (`Source/` + `build`) in parallel, then headless-import whiteboxes so gameplay is immediately playable.
-3. **Phase B — Real 3D Assets + Human Curation:**
-   - Delegate to `ue-asset-artist` to run `refs` -> **mandatory visual QC** -> `candidates` (`preview.html`) or `generate -Provider local_http` -> stop 3D server -> `import`.
-   - Present `preview.html` to the human when curating hero assets, then run `adopt` on the chosen variant or external `.glb`.
+3. **Phase B — Real 3D Assets + PBR Paint + Auto-Rig + Human Curation:**
+   - Delegate to `ue-asset-artist` to run `refs` -> **mandatory visual QC** -> `candidates` (`preview.html`) or `generate -Provider local_http` -> **stop 3D server to free VRAM** -> `paint` (2K PBR textures) -> `rig` (headless Blender 17-bone + `Idle`/`Run`) -> `import`.
+   - Present `preview.html` to the human when curating hero assets, then run `adopt` on the chosen variant or external static `.glb` / rigged `.fbx` (`-Rigged`).
 4. **Optional Design Gate:** If the `design-driven-dev` plugin is enabled, run its independent `reviewer-*` subagents on `docs/design/<feature>/` before Phase A implementation.

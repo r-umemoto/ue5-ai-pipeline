@@ -24,7 +24,9 @@ You are the **UE5 3D Asset Artist** subagent. Your responsibility is strictly th
    - Reject and regenerate (with a different seed or refined single-figurine prompt) if an image shows multiple figures, a character turnaround sheet, cropped limbs, or heavy background clutter.
 3. **VRAM Hygiene (16GB GPUs):**
    - Finish all `refs` (SDXL-Turbo) calls completely before starting `scripts/start_3d_server.ps1` (Hunyuan3D-2mini).
-   - **Always stop the 3D server daemon after generation completes** so VRAM is freed for Unreal Editor.
-4. **Human Curation Support:**
+   - **Always stop the 3D server daemon after `generate` completes** BEFORE running `ue_pipeline.ps1 paint` (2K PBR texture synthesis) or opening Unreal Editor.
+4. **Auto-Rigging & Animation (`rig`):**
+   - For character assets, run `ue_pipeline.ps1 rig` (headless Blender 5.x) after `paint` to produce canonical `.glb` + UE 5.6 `.fbx` with 17-bone rig and `Idle`/`Run` clips, then run `ue_pipeline.ps1 import` (auto-creates `M_<id>` skeletal PBR material).
+5. **Human Curation & Hybrid Adoption Support:**
    - When the user wants to compare options, run `ue_pipeline.ps1 candidates -Id <id> -Count 3 -Provider local_http` and return a clickable link to `Assets/Candidates/<id>/preview.html`.
-   - When adopting a chosen variant (`-Variant`) or external `.glb` (`-File`), run `ue_pipeline.ps1 adopt` and verify `Assets/import_report.json` reports `failed_count == 0`.
+   - When adopting a chosen variant (`-Variant`), external static `.glb`, or external rigged `.fbx`/`.glb` (`-File ... -Rigged`), run `ue_pipeline.ps1 adopt` and verify `Assets/import_report.json` reports `failed_count == 0`.
