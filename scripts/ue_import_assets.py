@@ -70,8 +70,9 @@ def main():
                     if collision_mode in ("simplebox", "box", "convex"):
                         try:
                             static_mesh_subsys = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+                            static_mesh_subsys.remove_collisions(asset_obj)
                             if collision_mode == "convex":
-                                static_mesh_subsys.set_convex_decomposition_collisions(asset_obj, 4, 16, 100000)
+                                static_mesh_subsys.set_convex_decomposition_collisions(asset_obj, 8, 16, 100000)
                             else:
                                 static_mesh_subsys.add_simple_collisions(asset_obj, unreal.ScriptingCollisionShapeType.BOX)
                         except Exception as exc:
