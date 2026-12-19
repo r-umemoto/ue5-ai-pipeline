@@ -14,6 +14,7 @@ Outputs a standard glTF 2.0 (.glb) containing:
 
 import json
 import math
+import statistics
 import struct
 import sys
 from pathlib import Path
@@ -37,8 +38,8 @@ def parse_args():
         else:
             i += 1
     if "input" not in args or "output" not in args:
-        raise SystemExit("Usage: blender -b -P blender_autorig.py -- --input <in.glb> --output <out.glb>")
-    return Path(args["input"]).resolve(), Path(args["output"]).resolve()
+        raise SystemExit("Usage: blender -b -P blender_autorig.py -- --input <in.glb> --output <out.glb> [--profile auto|chibi|humanoid]")
+    return Path(args["input"]).resolve(), Path(args["output"]).resolve(), args.get("profile", "auto").strip().lower()
 
 
 def clear_scene():
@@ -77,7 +78,7 @@ def import_and_join_mesh(glb_path: Path):
     return mesh_obj
 
 
-def measure_mesh_slices(mesh_obj):
+def measure_mesh_slices(mesh_obj, profile="auto"):
     verts = [mesh_obj.matrix_world @ v.co for v in mesh_obj.data.vertices]
     min_x = min(v.x for v in verts)
     max_x = max(v.x for v in verts)
@@ -86,8 +87,11 @@ def measure_mesh_slices(mesh_obj):
     min_z = min(v.z for v in verts)
     max_z = max(v.z for v in verts)
     height = max(0.01, max_z - min_z)
-    cx = 0.5 * (min_x + max_x)
-    cy = 0.5 * (min_y + max_y)
+
+    # Use median X/Y of upper body (Z >= 0.45*h) so asymmetric tails never skew the skeleton center
+    upper_verts = [v for v in verts if v.z >= min_z + 0.45 * height]
+    cx = statistics.median(v.x for v in upper_verts) if upper_verts else 0.5 * (min_x + max_x)
+    cy = statistics.median(v.y for v in upper_verts) if upper_verts else 0.5 * (min_y + max_y)
 
     def half_width_at(z_frac, band=0.06):
         z0 = min_z + (z_frac - band) * height
@@ -98,9 +102,29 @@ def measure_mesh_slices(mesh_obj):
         xs.sort()
         return xs[int(len(xs) * 0.92)]
 
-    shoulder_hw = max(0.11 * height, min(0.32 * height, half_width_at(0.75)))
-    arm_reach = max(shoulder_hw * 1.15, min(0.42 * height, half_width_at(0.62, 0.10)))
-    hip_hw = max(0.06 * height, min(0.14 * height, half_width_at(0.45) * 0.45))
+    w_upper_head = half_width_at(0.82, 0.06)
+    w_shoulder_band = half_width_at(0.72, 0.06)
+    w_mid_torso = half_width_at(0.50, 0.06)
+    if profile == "chibi":
+        is_chibi = True
+    elif profile == "humanoid":
+        is_chibi = False
+    else:
+        is_chibi = (w_upper_head >= w_shoulder_band * 0.72) and (w_shoulder_band >= w_mid_torso * 1.10)
+
+    if is_chibi:
+        shoulder_hw = max(0.10 * height, min(0.28 * height, half_width_at(0.46, 0.06)))
+        arm_reach = max(shoulder_hw * 1.15, min(0.40 * height, half_width_at(0.32, 0.09)))
+        hip_hw = max(0.06 * height, min(0.15 * height, half_width_at(0.26, 0.06) * 0.48))
+    else:
+        shoulder_hw = max(0.11 * height, min(0.32 * height, half_width_at(0.75)))
+        arm_reach = max(shoulder_hw * 1.15, min(0.42 * height, half_width_at(0.62, 0.10)))
+        hip_hw = max(0.06 * height, min(0.14 * height, half_width_at(0.45) * 0.45))
+
+    print(
+        f"[blender_autorig] Proportion profile={'chibi' if is_chibi else 'humanoid'} "
+        f"(cx={cx:.3f}, w_head={w_upper_head:.3f}, w_sh={w_shoulder_band:.3f}, w_mid={w_mid_torso:.3f})"
+    )
 
     return {
         "min_z": min_z,
@@ -111,6 +135,7 @@ def measure_mesh_slices(mesh_obj):
         "shoulder_hw": shoulder_hw,
         "arm_reach": arm_reach,
         "hip_hw": hip_hw,
+        "is_chibi": is_chibi,
         "depth": max(0.05, max_y - min_y),
     }
 
@@ -121,6 +146,7 @@ def build_humanoid_armature(metrics):
     cx = metrics["cx"]
     cy = metrics["cy"]
     hip_x = metrics["hip_hw"]
+    is_chibi = metrics.get("is_chibi", False)
     sh_x = metrics["shoulder_hw"] * 0.55
     el_x = metrics["arm_reach"] * 0.82
     ha_x = metrics["arm_reach"] * 0.98
@@ -133,73 +159,213 @@ def build_humanoid_armature(metrics):
 
     eb = arm_data.edit_bones
 
-    def add_bone(name, head, tail, parent=None, connected=False):
+    def add_bone(name, head, tail, parent=None, connected=False, deform=True):
         b = eb.new(name)
         b.head = Vector(head)
         b.tail = Vector(tail)
+        b.use_deform = deform
+        b.head_radius = 0.04 * h
+        b.tail_radius = 0.03 * h
+        b.envelope_distance = 0.09 * h
         if parent is not None:
             b.parent = parent
             b.use_connect = connected
         return b
 
-    root = add_bone("root", (cx, cy, z0), (cx, cy, z0 + 0.10 * h))
-    pelvis = add_bone("pelvis", (cx, cy, z0 + 0.48 * h), (cx, cy, z0 + 0.57 * h), root)
-    spine = add_bone("spine", (cx, cy, z0 + 0.57 * h), (cx, cy, z0 + 0.68 * h), pelvis, True)
-    chest = add_bone("chest", (cx, cy, z0 + 0.68 * h), (cx, cy, z0 + 0.78 * h), spine, True)
-    neck = add_bone("neck", (cx, cy, z0 + 0.78 * h), (cx, cy, z0 + 0.84 * h), chest, True)
-    add_bone("head", (cx, cy, z0 + 0.84 * h), (cx, cy, z0 + 0.98 * h), neck, True)
+    root = add_bone("root", (cx, cy, z0), (cx, cy, z0 + 0.10 * h), deform=False)
 
-    for side, sgn in (("L", 1.0), ("R", -1.0)):
-        # Arms (slightly angled downward for natural A-pose)
-        ua = add_bone(
-            f"upper_arm.{side}",
-            (cx + sgn * sh_x, cy, z0 + 0.74 * h),
-            (cx + sgn * el_x, cy, z0 + 0.61 * h),
-            chest,
-        )
-        la = add_bone(
-            f"lower_arm.{side}",
-            (cx + sgn * el_x, cy, z0 + 0.61 * h),
-            (cx + sgn * ha_x, cy, z0 + 0.49 * h),
-            ua,
-            True,
-        )
-        add_bone(
-            f"hand.{side}",
-            (cx + sgn * ha_x, cy, z0 + 0.49 * h),
-            (cx + sgn * (ha_x + 0.04 * h), cy, z0 + 0.43 * h),
-            la,
-            True,
-        )
+    if is_chibi:
+        # 2-3 head-tall cute/chibi creature proportions: arms attach below the big head
+        pelvis = add_bone("pelvis", (cx, cy, z0 + 0.28 * h), (cx, cy, z0 + 0.35 * h), root)
+        spine = add_bone("spine", (cx, cy, z0 + 0.35 * h), (cx, cy, z0 + 0.43 * h), pelvis, True)
+        chest = add_bone("chest", (cx, cy, z0 + 0.43 * h), (cx, cy, z0 + 0.50 * h), spine, True)
+        neck = add_bone("neck", (cx, cy, z0 + 0.50 * h), (cx, cy, z0 + 0.55 * h), chest, True)
+        add_bone("head", (cx, cy, z0 + 0.55 * h), (cx, cy, z0 + 0.96 * h), neck, True)
 
-        # Legs
-        th = add_bone(
-            f"thigh.{side}",
-            (cx + sgn * hip_x, cy, z0 + 0.47 * h),
-            (cx + sgn * hip_x, cy, z0 + 0.25 * h),
-            pelvis,
-        )
-        sh = add_bone(
-            f"shin.{side}",
-            (cx + sgn * hip_x, cy, z0 + 0.25 * h),
-            (cx + sgn * hip_x, cy, z0 + 0.06 * h),
-            th,
-            True,
-        )
-        # Foot pointing forward (-Y in Blender when glTF +Z front is imported as -Y)
-        add_bone(
-            f"foot.{side}",
-            (cx + sgn * hip_x, cy, z0 + 0.06 * h),
-            (cx + sgn * hip_x, cy - 0.10 * h, z0 + 0.01 * h),
-            sh,
-            True,
-        )
+        for side, sgn in (("L", 1.0), ("R", -1.0)):
+            ua = add_bone(
+                f"upper_arm.{side}",
+                (cx + sgn * sh_x, cy, z0 + 0.46 * h),
+                (cx + sgn * el_x, cy, z0 + 0.36 * h),
+                chest,
+            )
+            la = add_bone(
+                f"lower_arm.{side}",
+                (cx + sgn * el_x, cy, z0 + 0.36 * h),
+                (cx + sgn * ha_x, cy, z0 + 0.26 * h),
+                ua,
+                True,
+            )
+            add_bone(
+                f"hand.{side}",
+                (cx + sgn * ha_x, cy, z0 + 0.26 * h),
+                (cx + sgn * (ha_x + 0.03 * h), cy, z0 + 0.20 * h),
+                la,
+                True,
+            )
+
+            th = add_bone(
+                f"thigh.{side}",
+                (cx + sgn * hip_x, cy, z0 + 0.28 * h),
+                (cx + sgn * hip_x, cy, z0 + 0.15 * h),
+                pelvis,
+            )
+            sh = add_bone(
+                f"shin.{side}",
+                (cx + sgn * hip_x, cy, z0 + 0.15 * h),
+                (cx + sgn * hip_x, cy, z0 + 0.05 * h),
+                th,
+                True,
+            )
+            add_bone(
+                f"foot.{side}",
+                (cx + sgn * hip_x, cy, z0 + 0.05 * h),
+                (cx + sgn * hip_x, cy - 0.09 * h, z0 + 0.01 * h),
+                sh,
+                True,
+            )
+    else:
+        pelvis = add_bone("pelvis", (cx, cy, z0 + 0.48 * h), (cx, cy, z0 + 0.57 * h), root)
+        spine = add_bone("spine", (cx, cy, z0 + 0.57 * h), (cx, cy, z0 + 0.68 * h), pelvis, True)
+        chest = add_bone("chest", (cx, cy, z0 + 0.68 * h), (cx, cy, z0 + 0.78 * h), spine, True)
+        neck = add_bone("neck", (cx, cy, z0 + 0.78 * h), (cx, cy, z0 + 0.84 * h), chest, True)
+        add_bone("head", (cx, cy, z0 + 0.84 * h), (cx, cy, z0 + 0.98 * h), neck, True)
+
+        for side, sgn in (("L", 1.0), ("R", -1.0)):
+            # Arms (slightly angled downward for natural A-pose)
+            ua = add_bone(
+                f"upper_arm.{side}",
+                (cx + sgn * sh_x, cy, z0 + 0.74 * h),
+                (cx + sgn * el_x, cy, z0 + 0.61 * h),
+                chest,
+            )
+            la = add_bone(
+                f"lower_arm.{side}",
+                (cx + sgn * el_x, cy, z0 + 0.61 * h),
+                (cx + sgn * ha_x, cy, z0 + 0.49 * h),
+                ua,
+                True,
+            )
+            add_bone(
+                f"hand.{side}",
+                (cx + sgn * ha_x, cy, z0 + 0.49 * h),
+                (cx + sgn * (ha_x + 0.04 * h), cy, z0 + 0.43 * h),
+                la,
+                True,
+            )
+
+            # Legs
+            th = add_bone(
+                f"thigh.{side}",
+                (cx + sgn * hip_x, cy, z0 + 0.47 * h),
+                (cx + sgn * hip_x, cy, z0 + 0.25 * h),
+                pelvis,
+            )
+            sh = add_bone(
+                f"shin.{side}",
+                (cx + sgn * hip_x, cy, z0 + 0.25 * h),
+                (cx + sgn * hip_x, cy, z0 + 0.06 * h),
+                th,
+                True,
+            )
+            # Foot pointing forward (-Y in Blender when glTF +Z front is imported as -Y)
+            add_bone(
+                f"foot.{side}",
+                (cx + sgn * hip_x, cy, z0 + 0.06 * h),
+                (cx + sgn * hip_x, cy - 0.10 * h, z0 + 0.01 * h),
+                sh,
+                True,
+            )
 
     bpy.ops.object.mode_set(mode="OBJECT")
     return arm_obj
 
 
+def point_to_segment_dist_sq(p: Vector, a: Vector, b: Vector) -> float:
+    ab = b - a
+    denom = ab.length_squared
+    if denom < 1e-12:
+        return (p - a).length_squared
+    t = max(0.0, min(1.0, (p - a).dot(ab) / denom))
+    proj = a + ab * t
+    return (p - proj).length_squared
+
+
+def fill_unweighted_vertices(mesh_obj, arm_obj):
+    """Ensure zero vertices are left unweighted (which pins hands/feet in place like gum)."""
+    deform_bones = [
+        (b.name, arm_obj.matrix_world @ b.head_local, arm_obj.matrix_world @ b.tail_local)
+        for b in arm_obj.data.bones
+        if b.use_deform
+    ]
+    if not deform_bones:
+        return
+
+    vg_by_name = {vg.name: vg for vg in mesh_obj.vertex_groups}
+    for b_name, _, _ in deform_bones:
+        if b_name not in vg_by_name:
+            vg_by_name[b_name] = mesh_obj.vertex_groups.new(name=b_name)
+
+    # Also remove any stray weights on non-deform bones (like root)
+    non_deform_indices = {
+        vg.index for vg in mesh_obj.vertex_groups
+        if vg.name in arm_obj.data.bones and not arm_obj.data.bones[vg.name].use_deform
+    }
+
+    mesh_world = mesh_obj.matrix_world
+    rescued = 0
+    for v in mesh_obj.data.vertices:
+        total_w = 0.0
+        for g in v.groups:
+            if g.group not in non_deform_indices:
+                total_w += g.weight
+        if total_w > 1e-4:
+            continue
+
+        p = mesh_world @ v.co
+        best_name = None
+        best_d2 = float("inf")
+        second_name = None
+        second_d2 = float("inf")
+        for b_name, head, tail in deform_bones:
+            d2 = point_to_segment_dist_sq(p, head, tail)
+            if d2 < best_d2:
+                second_name, second_d2 = best_name, best_d2
+                best_name, best_d2 = b_name, d2
+            elif d2 < second_d2:
+                second_name, second_d2 = b_name, d2
+
+        if best_name is not None:
+            # Smooth blend if a second bone is nearly equidistant, otherwise crisp nearest bone
+            if second_name is not None and second_d2 < best_d2 * 1.8:
+                w1 = 1.0 / (best_d2 + 1e-6)
+                w2 = 1.0 / (second_d2 + 1e-6)
+                s = w1 + w2
+                vg_by_name[best_name].add([v.index], w1 / s, "REPLACE")
+                vg_by_name[second_name].add([v.index], w2 / s, "REPLACE")
+            else:
+                vg_by_name[best_name].add([v.index], 1.0, "REPLACE")
+            rescued += 1
+
+    # Remove non-deform vertex groups completely so root never pins feet
+    for vg in list(mesh_obj.vertex_groups):
+        if vg.index in non_deform_indices:
+            mesh_obj.vertex_groups.remove(vg)
+
+    print(f"[blender_autorig] Weight coverage check: rescued {rescued} unweighted vertex/vertices (0 left unweighted).")
+
+
 def bind_mesh_to_armature(mesh_obj, arm_obj):
+    # Merge micro-duplicates so Blender's Bone Heat (ARMATURE_AUTO) Laplacian solver succeeds
+    # instead of falling back to Euclidean envelopes (which glue hanging hands to thighs).
+    bpy.ops.object.select_all(action="DESELECT")
+    mesh_obj.select_set(True)
+    bpy.context.view_layer.objects.active = mesh_obj
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.remove_doubles(threshold=0.0005)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
     bpy.ops.object.select_all(action="DESELECT")
     mesh_obj.select_set(True)
     arm_obj.select_set(True)
@@ -207,7 +373,6 @@ def bind_mesh_to_armature(mesh_obj, arm_obj):
 
     try:
         bpy.ops.object.parent_set(type="ARMATURE_AUTO")
-        # Verify at least some vertices received non-zero weights
         has_weights = any(len(v.groups) > 0 for v in mesh_obj.data.vertices)
         if not has_weights:
             raise RuntimeError("ARMATURE_AUTO produced empty vertex weights")
@@ -215,6 +380,8 @@ def bind_mesh_to_armature(mesh_obj, arm_obj):
     except Exception as exc:
         print(f"[blender_autorig] ARMATURE_AUTO fallback ({exc}); using ARMATURE_ENVELOPE.")
         bpy.ops.object.parent_set(type="ARMATURE_ENVELOPE")
+
+    fill_unweighted_vertices(mesh_obj, arm_obj)
 
 
 def finalize_action(arm_obj, action):
@@ -348,14 +515,14 @@ def create_run_action(arm_obj, h: float):
 
 
 def main():
-    in_glb, out_glb = parse_args()
+    in_glb, out_glb, profile = parse_args()
     if not in_glb.is_file():
         raise FileNotFoundError(f"Input .glb not found: {in_glb}")
 
     bpy.context.scene.render.fps = 30
     clear_scene()
     mesh_obj = import_and_join_mesh(in_glb)
-    metrics = measure_mesh_slices(mesh_obj)
+    metrics = measure_mesh_slices(mesh_obj, profile=profile)
     print(f"[blender_autorig] Measured mesh height={metrics['height']:.3f}m, sh_hw={metrics['shoulder_hw']:.3f}m")
 
     arm_obj = build_humanoid_armature(metrics)

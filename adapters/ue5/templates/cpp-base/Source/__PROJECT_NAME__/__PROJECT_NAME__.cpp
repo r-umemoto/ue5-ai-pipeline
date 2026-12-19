@@ -1,0 +1,4 @@
+#include "{{PROJECT_NAME}}.h"
+#include "Modules/ModuleManager.h"
+
+IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl, {{PROJECT_NAME}}, "{{PROJECT_NAME}}");

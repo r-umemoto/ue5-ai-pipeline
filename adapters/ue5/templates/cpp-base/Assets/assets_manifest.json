@@ -1,0 +1,39 @@
+{
+  "schema_version": 2,
+  "game": "{{PROJECT_NAME}}",
+  "assets": [
+    {
+      "id": "char_player",
+      "category": "Character",
+      "prompt": "stylized player character figurine, clean silhouette, game character",
+      "shape": "cylinder",
+      "target_height_cm": 170,
+      "target_width_cm": 70,
+      "target_depth_cm": 70,
+      "color_hex": "#29B6F6",
+      "target_path": "Characters",
+      "engine_overrides": {
+        "ue5": {
+          "ue_path": "/Game/Generated/Characters"
+        }
+      }
+    },
+    {
+      "id": "prop_obstacle",
+      "category": "Prop",
+      "prompt": "stylized stone obstacle prop, clean low-poly game environment prop",
+      "shape": "box",
+      "target_height_cm": 150,
+      "target_width_cm": 150,
+      "target_depth_cm": 150,
+      "color_hex": "#90A4AE",
+      "target_path": "Props",
+      "collision": "SimpleBox",
+      "engine_overrides": {
+        "ue5": {
+          "ue_path": "/Game/Generated/Props"
+        }
+      }
+    }
+  ]
+}

@@ -1,8 +1,10 @@
-# UE5 AI Game Pipeline (`ue5-ai-pipeline`)
+# Game AI Pipeline (`ue5-ai-pipeline` / `game_pipeline.ps1`)
 
-**Unreal Engine 5.6+ 向け・ゲーム非依存の AI 駆動ゲーム開発＆無料ローカル 3D アセット自動生成パイプライン**
+**エンジン非依存 Core ＋ プラグイン式エンジンアダプター（UE5 / Unity）による AI 駆動ゲーム開発＆無料ローカル 3D アセット自動生成パイプライン**
 
-仕様とアセット定義（`assets_manifest.json`）から、**白箱プロトタイプ生成 → C++ 自動ビルド検証 → ローカル GPU による無料 3D モデル生成 → 2K PBR テクスチャ合成 → Headless Blender 自動リギング＆アニメーションベイク → 360度比較プレビュー＆人間選定 → UE 5.6 ヘッドレス自動インポート** までを一気通貫で自動化する汎用ツールキットです。
+仕様とアセット定義（`assets_manifest.json`）から、**プロジェクト雛形生成（`init`） → 白箱プロトタイプ生成 → ローカル GPU による無料 3D モデル生成 → 2K PBR テクスチャ合成 → Headless Blender 自動リギング＆アニメーションベイク → 360度比較プレビュー＆人間選定 → 各ゲームエンジン（UE 5.6+ / Unity）への自動インポート・ビルド・テスト検証** までを一気通貫で自動化する汎用ツールキットです。
+
+> **後方互換性:** 従来の `.\ue_pipeline.ps1` は `.\game_pipeline.ps1 -Engine ue5` への薄い互換ラッパーとして維持されており、既存 UE5 プロジェクト（`ue5-onigokko` / `ue5-monster-eater` 等）は無修正でそのまま動作します。
 
 ---
 
@@ -18,32 +20,35 @@
 
 ---
 
-## 全体アーキテクチャ
+## 全体アーキテクチャ（エンジン非依存 Core ＋ Adapter 構成）
 
 ```mermaid
 flowchart LR
-    Manifest["assets_manifest.json<br/>(ゲーム側ID契約)"] --> CLI["ue_pipeline.ps1<br/>(汎用CLI)"]
+    Manifest["assets_manifest.json<br/>(v1/v2 互換 ID 契約)"] --> CLI["game_pipeline.ps1<br/>(ue_pipeline.ps1 互換ラッパー)"]
 
-    subgraph Gen["3Dアセット生成（プロバイダ切替）"]
+    subgraph Core["エンジン非依存 Core 層（UE5/Unity 不要で動作）"]
         CLI -- "Phase A: 白箱" --> Proc["Procedural .glb<br/>(標準ライブラリのみ・即生成)"]
         CLI -- "Phase B: 参照画像" --> T2I["SDXL-Turbo<br/>(ローカル無料・単体フィギュア補正)"]
         T2I --> I23D["Hunyuan3D-2mini<br/>(ローカルCUDA API・無料)"]
         CLI -- "外部モデル" --> Ext["Blender / 外部 .glb・.fbx"]
+        Proc --> Norm["trimesh 自動正規化<br/>(浮遊ゴミ除去 / 高さcm / 足元原点)"]
+        I23D --> Norm
+        Norm --> Paint["Hunyuan3D-2 Paint<br/>(2K PBRテクスチャ合成)"]
+        Paint --> Rig["Headless Blender<br/>(17ボーン自動リグ & Idle/Runベイク)"]
+        Ext -- "静的 .glb" --> Norm
+        Ext -- "リグ済み .fbx/.glb<br/>(adopt -Rigged)" --> Curate
+        Rig --> Curate{"人間による選定 / 差し替え<br/>(candidates / preview.html / adopt)"}
     end
 
-    Proc --> Norm["trimesh 自動正規化<br/>(浮遊ゴミ除去 / 高さcm / 足元原点)"]
-    I23D --> Norm
-    Norm --> Paint["Hunyuan3D-2 Paint<br/>(2K PBRテクスチャ合成)"]
-    Paint --> Rig["Headless Blender<br/>(17ボーン自動リグ & Idle/Runベイク)"]
-    Ext -- "静的 .glb" --> Norm
-    Ext -- "リグ済み .fbx/.glb<br/>(adopt -Rigged)" --> Curate
+    Curate --> Loader["core/adapter_loader.ps1<br/>(-Engine auto | ue5 | unity)"]
 
-    Rig --> Curate{"人間による選定 / 差し替え<br/>(candidates / preview.html / adopt)"}
-    Curate --> UEImp["UE 5.6 ヘッドレス Python<br/>(SkeletalMesh / AnimSequence / PBR自動インポート)"]
-    CLI -- "C++ 検証" --> UBT["UnrealBuildTool<br/>(C++ ビルド検証)"]
+    subgraph Adapters["エンジンアダプター層（adapters/<engine>/adapter.ps1）"]
+        Loader --> UE5["UE5 Adapter<br/>(init / UBT build / Interchange import / map / Automation test)"]
+        Loader --> Unity["Unity Adapter<br/>(URP init / エディタ不要ステージング import / batchmode build & test)"]
+    end
 
-    UEImp --> Game["UE 5.6 ゲームプロジェクト<br/>(/Game/Generated/...)"]
-    UBT --> Game
+    UE5 --> UEGame["UE 5.6+ プロジェクト<br/>(/Game/Generated/...)"]
+    Unity --> UnityGame["Unity プロジェクト<br/>(Assets/Generated/...)"]
 ```
 
 ---
@@ -91,31 +96,57 @@ flowchart LR
 
 ## クイックスタート
 
+### UE5 プロジェクト（新規作成〜白箱〜ビルド〜マップ〜テスト）
 ```powershell
-# 1. 白箱生成 → C++ビルド → UE 5.6 自動インポートを一括実行
-.\ue_pipeline.ps1 all -Project "D:\workspace\ue5-onigokko"
+# 0. テンプレートから UE 5.6+ C++ プロジェクトを雛形生成（UEバージョン自動検出）
+.\game_pipeline.ps1 init -Engine ue5 -Project "D:\workspace\ue5-my-game" -Name "MyGame" -MapName "MainArena"
 
+# 1. 白箱生成 → C++ビルド → UE 5.6 自動インポートを一括実行（-Engine auto で自動検出）
+.\game_pipeline.ps1 all -Engine auto -Project "D:\workspace\ue5-my-game"
+# （従来の .\ue_pipeline.ps1 all -Project "D:\workspace\ue5-my-game" もそのまま利用可能）
+
+# 1.5. ヘッドレスでマップ生成・UE Automation テスト実行
+.\game_pipeline.ps1 map  -Engine auto -Project "D:\workspace\ue5-my-game"
+.\game_pipeline.ps1 test -Engine auto -Project "D:\workspace\ue5-my-game"
+```
+
+### Unity プロジェクト（UE5 未インストール環境でも動作）
+```powershell
+# 1. URP テンプレートから Unity プロジェクト雛形を生成
+.\game_pipeline.ps1 init -Engine unity -Project "D:\workspace\unity-my-game"
+
+# 2. エンジン非依存 Core で白箱 .glb を生成し、Unity エディタ未起動のまま安全にインポート
+.\game_pipeline.ps1 generate -Project "D:\workspace\unity-my-game" -Provider procedural
+.\game_pipeline.ps1 import   -Engine auto -Project "D:\workspace\unity-my-game"
+```
+
+### 本番 3D 生成（Phase B：UE5 / Unity 共通の Core フロー）
+```powershell
 # 2. 無料ローカル 3D 生成 AI の初回セットアップ（1回のみ）
 .\scripts\setup_hunyuan3d.ps1
 
 # 3. 参照画像生成（ローカル SDXL-Turbo）
-.\ue_pipeline.ps1 refs -Project "D:\workspace\ue5-onigokko"
+.\game_pipeline.ps1 refs -Project "D:\workspace\ue5-onigokko"
 
 # 4. ローカル 3D サーバー起動（別ターミナル）
 .\scripts\start_3d_server.ps1
 
-# 5. 本番 3D 生成 → 2K PBR テクスチャ合成 → 自動リギング → UE 5.6 自動差し替え
-.\ue_pipeline.ps1 generate -Project "D:\workspace\ue5-onigokko" -Provider local_http
+# 5. 本番 3D 生成 → 2K PBR テクスチャ合成 → 自動リギング → 自動差し替え
+.\game_pipeline.ps1 generate -Project "D:\workspace\ue5-onigokko" -Provider local_http
 # （別ターミナルの start_3d_server.ps1 を停止して VRAM 解放後）
-.\ue_pipeline.ps1 paint -Project "D:\workspace\ue5-onigokko"
-.\ue_pipeline.ps1 rig -Project "D:\workspace\ue5-onigokko"
-.\ue_pipeline.ps1 import -Project "D:\workspace\ue5-onigokko"
+.\game_pipeline.ps1 paint  -Project "D:\workspace\ue5-onigokko"
+.\game_pipeline.ps1 rig    -Project "D:\workspace\ue5-onigokko"
+.\game_pipeline.ps1 import -Engine auto -Project "D:\workspace\ue5-onigokko"
 
 # 6. （任意）外部で仕上げたリグ済みモデルへのハイブリッド差し替え
-.\ue_pipeline.ps1 adopt -Project "D:\workspace\ue5-onigokko" -Id char_oni -File "D:\Models\pro_oni_rigged.fbx" -Rigged
+.\game_pipeline.ps1 adopt -Project "D:\workspace\ue5-onigokko" -Id char_oni -File "D:\Models\pro_oni_rigged.fbx" -Rigged
+
+# 7. パイプライン自体の自動検証（単体テスト＋静的分離チェック＋UE5/Unity E2E）
+.\tests\verify_pipeline.ps1
 ```
 
-詳細な手順・コマンド一覧・トラブルシューティングはドキュメントを参照してください：
+詳細な手順・コマンド一覧・設計ドキュメントは以下を参照してください：
+- [エンジン非依存パイプライン設計書 (`docs/design/engine-agnostic-pipeline/`)](./docs/design/engine-agnostic-pipeline/01-architecture.md)
 - [アーキテクチャ設計書 (`docs/architecture.md`)](./docs/architecture.md)
 - [利用ガイド＆運用マニュアル (`docs/usage.md`)](./docs/usage.md)
 
@@ -182,4 +213,4 @@ flowchart LR
 - [x] キャラクター向け Headless Blender 自動リギング＆`Idle`/`Run` アニメーションベイク（`rig` コマンド：`.glb`＋UE 5.6 `SkeletalMesh`/`AnimSequence` 完全CLIインポート＋リグ済み外部 `adopt -Rigged` 対応）
 - [ ] ロコモーション精度向上（`Walk`/`Run`/`Sprint` マルチクリップ生成 ＋ UE5 `BlendSpace 1D` / `Stride Warping` / `Foot IK` テンプレート自動連携によるフットスライディング解消）
 - [ ] AI ベース自動リギング（UniRig 系等のローカル推論モデル）への `rig` ステージ差し替えによる複雑モデル（マント・装備品・非人型）対応
-- [ ] マルチエンジン対応（アセット生成・正規化・360度選定層を共通化し、Unity 向け `Unity -batchmode` / `glTFast` 接続アダプタを追加）
+- [x] マルチエンジン対応（エンジン非依存 Core ＋ アダプター契約化、`game_pipeline.ps1`、UE5 動的バージョン対応アダプター、Unity URP 雛形＆エディタ不要ステージングインポートアダプター、自動検証スイート `tests/verify_pipeline.ps1` を実装）

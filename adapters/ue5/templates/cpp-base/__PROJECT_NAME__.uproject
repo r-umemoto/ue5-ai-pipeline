@@ -1,0 +1,27 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "{{UE_VERSION}}",
+	"Category": "",
+	"Description": "{{PROJECT_NAME}} — UE {{UE_VERSION}} C++ game scaffolded by ue5-ai-pipeline",
+	"Modules": [
+		{
+			"Name": "{{PROJECT_NAME}}",
+			"Type": "Runtime",
+			"LoadingPhase": "Default",
+			"AdditionalDependencies": [
+				"Engine",
+				"AIModule"
+			]
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "PythonScriptPlugin",
+			"Enabled": true
+		},
+		{
+			"Name": "EditorScriptingUtilities",
+			"Enabled": true
+		}
+	]
+}
