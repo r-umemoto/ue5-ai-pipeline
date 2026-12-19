@@ -31,6 +31,8 @@ param(
 
     [string]$File,
 
+    [switch]$Rigged,
+
     [switch]$NoImport,
 
     [switch]$Force,
@@ -159,6 +161,7 @@ function Invoke-Adopt {
     $adoptArgs = @($script, "adopt", "--project", $projectDir, "--id", $Id)
     if ($Variant) { $adoptArgs += @("--variant", $Variant) }
     if ($File)    { $adoptArgs += @("--file", $File) }
+    if ($Rigged)  { $adoptArgs += "--rigged" }
     & $pyExe @adoptArgs
     if ($LASTEXITCODE -ne 0) { throw "Asset adoption failed (exit code $LASTEXITCODE)." }
 

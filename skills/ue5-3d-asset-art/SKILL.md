@@ -35,9 +35,10 @@ Local 3D server: `../../scripts/start_3d_server.ps1`
 # Or generate N seed candidates + standalone 360-degree preview.html
 .\ue_pipeline.ps1 candidates -Project "<project>" -Id <id> -Count 3 -Provider local_http
 
-# Adopt chosen candidate OR externally polished .glb (auto-normalizes + imports to UE5)
+# Adopt chosen candidate OR externally polished static .glb OR rigged+animated .fbx/.glb (auto-detects rig & imports to UE5)
 .\ue_pipeline.ps1 adopt -Project "<project>" -Id <id> -Variant seed_1001
 .\ue_pipeline.ps1 adopt -Project "<project>" -Id <id> -File "D:\Models\final.glb"
+.\ue_pipeline.ps1 adopt -Project "<project>" -Id <id> -File "D:\Models\pro_rigged.fbx" -Rigged
 
 # Headless UE 5.6 import (verify Assets/import_report.json has failed_count == 0)
 .\ue_pipeline.ps1 import -Project "<project>"

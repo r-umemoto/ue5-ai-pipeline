@@ -12,6 +12,7 @@ import datetime
 import html
 import json
 import shutil
+import struct
 import sys
 from pathlib import Path
 from typing import Any
@@ -161,6 +162,20 @@ def cmd_candidates(args: argparse.Namespace) -> int:
     return 0
 
 
+def glb_has_skin(glb_path: Path) -> bool:
+    try:
+        data = glb_path.read_bytes()
+        if len(data) < 20 or data[:4] != b"glTF":
+            return False
+        chunk_len, chunk_type = struct.unpack_from("<II", data, 12)
+        if chunk_type != 0x4E4F534A:  # 'JSON'
+            return False
+        gltf = json.loads(data[20 : 20 + chunk_len].decode("utf-8"))
+        return len(gltf.get("skins", [])) > 0
+    except Exception:
+        return False
+
+
 def cmd_adopt(args: argparse.Namespace) -> int:
     project_dir = Path(args.project).resolve()
     asset = load_asset_spec(project_dir, args.id)
@@ -169,7 +184,7 @@ def cmd_adopt(args: argparse.Namespace) -> int:
         print("ERROR: Specify either --variant OR --file, not both.", file=sys.stderr)
         return 1
     if not args.variant and not args.file:
-        print("ERROR: Must specify either --variant <name> or --file <path.glb>.", file=sys.stderr)
+        print("ERROR: Must specify either --variant <name> or --file <path.glb|path.fbx>.", file=sys.stderr)
         return 1
 
     if args.variant:
@@ -182,15 +197,37 @@ def cmd_adopt(args: argparse.Namespace) -> int:
         source_ref = str(src_path)
 
     if not src_path.is_file():
-        print(f"ERROR: Source .glb not found: {src_path}", file=sys.stderr)
+        print(f"ERROR: Source asset not found: {src_path}", file=sys.stderr)
         return 1
 
-    dest_path = project_dir / "Assets" / "Generated" / f"{args.id}.glb"
-    dest_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src_path, dest_path)
-
+    ext = src_path.suffix.lower()
+    is_rigged = bool(args.rigged) or (ext == ".fbx") or (ext == ".glb" and glb_has_skin(src_path))
     target_h = float(asset.get("target_height_cm", 100.0))
-    generate_3d.normalize_glb_with_trimesh(dest_path, target_h)
+
+    if is_rigged:
+        if ext not in (".fbx", ".glb"):
+            print(f"ERROR: Rigged adopt supports .fbx or .glb (got: {ext})", file=sys.stderr)
+            return 1
+        rigged_dir = project_dir / "Assets" / "Rigged" / args.id
+        rigged_dir.mkdir(parents=True, exist_ok=True)
+        # Remove conflicting rigged extension so UE importer picks the newly adopted file unambiguously
+        for other_ext in (".fbx", ".glb"):
+            if other_ext != ext:
+                stale = rigged_dir / f"{args.id}{other_ext}"
+                if stale.is_file():
+                    stale.unlink()
+        dest_path = rigged_dir / f"{args.id}{ext}"
+        if src_path != dest_path:
+            shutil.copy2(src_path, dest_path)
+        adopt_mode = "rigged"
+        source_kind = "external_rigged" if not args.variant else "candidate_rigged"
+    else:
+        dest_path = project_dir / "Assets" / "Generated" / f"{args.id}.glb"
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        if src_path != dest_path:
+            shutil.copy2(src_path, dest_path)
+        generate_3d.normalize_glb_with_trimesh(dest_path, target_h)
+        adopt_mode = "static"
 
     # Record provenance in Assets/adopted_assets.json
     ledger_path = project_dir / "Assets" / "adopted_assets.json"
@@ -200,15 +237,17 @@ def cmd_adopt(args: argparse.Namespace) -> int:
         ledger = {"adopted": {}}
 
     ledger.setdefault("adopted", {})[args.id] = {
+        "mode": adopt_mode,
         "source_kind": source_kind,
         "source_ref": source_ref,
+        "dest_path": str(dest_path),
         "target_height_cm": target_h,
         "size_bytes": dest_path.stat().st_size,
         "adopted_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
     }
     ledger_path.write_text(json.dumps(ledger, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    print(f"[adopt] Adopted '{args.id}' from {source_kind} ({source_ref}) -> {dest_path}")
+    print(f"[adopt] Adopted '{args.id}' ({adopt_mode}) from {source_kind} ({source_ref}) -> {dest_path}")
     print(f"[adopt] Updated ledger: {ledger_path}")
     return 0
 
@@ -224,11 +263,12 @@ def main() -> int:
     p_cand.add_argument("--base-seed", type=int, default=1000)
     p_cand.add_argument("--provider", choices=["procedural", "local_http"], default="procedural")
 
-    p_adopt = sub.add_parser("adopt", help="Adopt a candidate variant or external .glb file")
+    p_adopt = sub.add_parser("adopt", help="Adopt a candidate variant or external .glb/.fbx file (auto-detects rigged assets)")
     p_adopt.add_argument("--project", required=True)
     p_adopt.add_argument("--id", required=True)
     p_adopt.add_argument("--variant", help="Candidate variant name (e.g. seed_1001)")
-    p_adopt.add_argument("--file", help="Path to an external polished .glb file")
+    p_adopt.add_argument("--file", help="Path to an external polished .glb or rigged .fbx/.glb file")
+    p_adopt.add_argument("--rigged", action="store_true", help="Preserve skeleton & animations and install into Assets/Rigged/<id>/ (auto-enabled for .fbx or skinned .glb)")
 
     args = parser.parse_args()
     if args.action == "candidates":
