@@ -267,12 +267,13 @@ def create_idle_action(arm_obj, h: float):
                 pb[bone_name].rotation_euler = (0.0, 0.0, 0.0)
                 pb[bone_name].keyframe_insert(data_path="rotation_euler", frame=f)
 
-        pb["pelvis"].location = (0.0, 0.0, 0.008 * h * s)
+        # Keep pelvis planted so feet never lift or shuffle during Idle; breathe with spine/chest/arms
+        pb["pelvis"].location = (0.0, 0.0, 0.0)
         pb["pelvis"].rotation_euler = (0.0, 0.0, 0.0)
         pb["pelvis"].keyframe_insert(data_path="location", frame=f)
         pb["pelvis"].keyframe_insert(data_path="rotation_euler", frame=f)
 
-        pb["chest"].rotation_euler = (math.radians(2.5 * s), 0.0, 0.0)
+        pb["chest"].rotation_euler = (math.radians(3.0 * s), 0.0, 0.0)
         pb["chest"].keyframe_insert(data_path="rotation_euler", frame=f)
 
         pb["head"].rotation_euler = (math.radians(-2.0 * s), 0.0, math.radians(2.5 * math.sin(t * 0.5)))

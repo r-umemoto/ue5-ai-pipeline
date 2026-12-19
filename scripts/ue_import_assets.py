@@ -111,8 +111,26 @@ def main():
                         except Exception as exc:
                             unreal.log_warning(f"[ue_import] Collision setup skipped for {asset_id}: {exc}")
                     unreal.EditorAssetLibrary.save_loaded_asset(asset_obj)
-                elif isinstance(asset_obj, (unreal.AnimSequence, unreal.Skeleton)):
-                    unreal.log(f"[ue_import] Imported rigged asset ({type(asset_obj).__name__}) -> {obj_path}")
+                elif isinstance(asset_obj, unreal.AnimSequence):
+                    # When re-importing rigged_fbx in-place, AssetImportTask updates the SkeletalMesh
+                    # but skips existing sibling AnimSequences unless explicitly reimported.
+                    if source_kind == "rigged_fbx" and obj_path not in imported_paths:
+                        try:
+                            mgr = unreal.InterchangeManager.get_interchange_manager_scripted()
+                            src_data = mgr.create_source_data(str(src_path))
+                            reimp_params = unreal.ImportAssetParameters()
+                            reimp_params.is_automated = True
+                            reimp_params.replace_existing = True
+                            reimp_params.reimport_asset = asset_obj
+                            ok_reimp = mgr.import_asset(asset_subdir, src_data, reimp_params)
+                            unreal.log(f"[ue_import] Reimported AnimSequence (ok={ok_reimp}) -> {obj_path}")
+                        except Exception as exc:
+                            unreal.log_warning(f"[ue_import] AnimSequence reimport skipped for {obj_path}: {exc}")
+                    else:
+                        unreal.log(f"[ue_import] Imported rigged asset (AnimSequence) -> {obj_path}")
+                    unreal.EditorAssetLibrary.save_loaded_asset(asset_obj)
+                elif isinstance(asset_obj, unreal.Skeleton):
+                    unreal.log(f"[ue_import] Imported rigged asset (Skeleton) -> {obj_path}")
                     unreal.EditorAssetLibrary.save_loaded_asset(asset_obj)
 
             if skeletal_meshes and imported_textures:
