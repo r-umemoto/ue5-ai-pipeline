@@ -41,6 +41,12 @@ def main():
             results.append({"id": asset_id, "status": "missing_file", "source": str(glb_path)})
             continue
 
+        # Clean existing asset subfolder before re-importing so UE 5.6 Interchange
+        # always re-binds Textures + Materials cleanly (avoids white-material bug on overwrite).
+        asset_subdir = f"{ue_dest.rstrip('/')}/{asset_id}"
+        if unreal.EditorAssetLibrary.does_directory_exist(asset_subdir):
+            unreal.EditorAssetLibrary.delete_directory(asset_subdir)
+
         task = unreal.AssetImportTask()
         task.filename = str(glb_path)
         task.destination_path = ue_dest
@@ -54,9 +60,10 @@ def main():
 
         imported_paths = list(task.imported_object_paths) if task.imported_object_paths else []
         if imported_paths:
-            # Post-process imported StaticMeshes: disable Nanite (avoids M_Default bUsedWithNanite warning)
-            # and ensure simple collision exists for gameplay props/obstacles.
-            collision_mode = str(item.get("collision", "SimpleBox" if str(item.get("category", "")).lower() == "prop" else "None")).lower()
+            # Post-process imported StaticMeshes:
+            # 1) Disable Nanite (avoids M_Default bUsedWithNanite warning)
+            # 2) Configure collision using headless-safe BodySetup property (no EditorSubsystem needed)
+            collision_mode = str(item.get("collision", "Complex" if str(item.get("category", "")).lower() == "prop" else "None")).lower()
             for obj_path in imported_paths:
                 asset_obj = unreal.EditorAssetLibrary.load_asset(obj_path)
                 if isinstance(asset_obj, unreal.StaticMesh):
@@ -69,23 +76,14 @@ def main():
                         pass
                     if collision_mode in ("simplebox", "box", "convex", "complex"):
                         try:
-                            if collision_mode == "complex":
-                                body_setup = asset_obj.get_editor_property("body_setup")
-                                if body_setup:
-                                    body_setup.set_editor_property(
-                                        "collision_trace_flag",
-                                        unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE,
-                                    )
-                                    unreal.log(f"[ue_import] Applied ComplexAsSimple collision -> {asset_id}")
-                            else:
-                                sm_lib = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem) or unreal.EditorStaticMeshLibrary
-                                sm_lib.remove_collisions(asset_obj)
-                                if collision_mode == "convex":
-                                    sm_lib.set_convex_decomposition_collisions(asset_obj, 8, 16, 100000)
-                                    unreal.log(f"[ue_import] Applied 8-hull Convex collision -> {asset_id}")
-                                else:
-                                    sm_lib.add_simple_collisions(asset_obj, unreal.ScriptingCollisionShapeType.BOX)
-                                    unreal.log(f"[ue_import] Applied SimpleBox collision -> {asset_id}")
+                            body_setup = asset_obj.get_editor_property("body_setup")
+                            if body_setup:
+                                body_setup.set_editor_property(
+                                    "collision_trace_flag",
+                                    unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE,
+                                )
+                                flag_now = body_setup.get_editor_property("collision_trace_flag")
+                                unreal.log(f"[ue_import] Verified collision_trace_flag={flag_now} -> {asset_id}")
                         except Exception as exc:
                             unreal.log_warning(f"[ue_import] Collision setup skipped for {asset_id}: {exc}")
                     unreal.EditorAssetLibrary.save_loaded_asset(asset_obj)
