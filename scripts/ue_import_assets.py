@@ -80,16 +80,14 @@ def main():
         if imported_paths:
             # Post-process imported meshes & materials:
             # - StaticMesh: disable Nanite + configure headless-safe BodySetup collision
-            # - SkeletalMesh / AnimSequence: log cleanly for rigged .fbx/.glb support
-            # - Material: auto-wire imported Texture2D to BaseColor when FBX Interchange leaves it unbound
+            # - SkeletalMesh: create/update a clean PBR Material (M_<id>) with used_with_skeletal_mesh=True
+            #   wired directly to the imported 2K Texture2D, and assign it to all SkeletalMesh material slots.
             collision_mode = str(item.get("collision", "Complex" if str(item.get("category", "")).lower() == "prop" else "None")).lower()
-            # Scan the entire asset_subdir (not only task.imported_object_paths) so in-place re-imports
-            # also discover sibling Materials, Texture2Ds, SkeletalMeshes, and AnimSequences.
             subdir_paths = list(unreal.EditorAssetLibrary.list_assets(asset_subdir, recursive=True)) if unreal.EditorAssetLibrary.does_directory_exist(asset_subdir) else []
             all_paths = list(dict.fromkeys(list(imported_paths) + subdir_paths))
             loaded_assets = [unreal.EditorAssetLibrary.load_asset(p) for p in all_paths]
             imported_textures = [a for a in loaded_assets if isinstance(a, unreal.Texture2D)]
-            has_skeletal = any(isinstance(a, unreal.SkeletalMesh) for a in loaded_assets)
+            skeletal_meshes = [a for a in loaded_assets if isinstance(a, unreal.SkeletalMesh)]
 
             for obj_path, asset_obj in zip(all_paths, loaded_assets):
                 if isinstance(asset_obj, unreal.StaticMesh):
@@ -113,41 +111,64 @@ def main():
                         except Exception as exc:
                             unreal.log_warning(f"[ue_import] Collision setup skipped for {asset_id}: {exc}")
                     unreal.EditorAssetLibrary.save_loaded_asset(asset_obj)
-                elif isinstance(asset_obj, unreal.Material) and imported_textures:
-                    try:
-                        base_input = unreal.MaterialEditingLibrary.get_material_property_input_node(
-                            asset_obj, unreal.MaterialProperty.MP_BASE_COLOR
-                        )
-                        if not isinstance(base_input, unreal.MaterialExpressionTextureSample):
-                            tex_node = unreal.MaterialEditingLibrary.create_material_expression(
-                                asset_obj, unreal.MaterialExpressionTextureSample, -380, 0
-                            )
-                            tex_node.set_editor_property("texture", imported_textures[0])
-                            ok_base = unreal.MaterialEditingLibrary.connect_material_property(
-                                tex_node, "", unreal.MaterialProperty.MP_BASE_COLOR
-                            )
-                            rough_node = unreal.MaterialEditingLibrary.create_material_expression(
-                                asset_obj, unreal.MaterialExpressionConstant, -220, 180
-                            )
-                            rough_node.set_editor_property("r", 0.72)
-                            unreal.MaterialEditingLibrary.connect_material_property(
-                                rough_node, "", unreal.MaterialProperty.MP_ROUGHNESS
-                            )
-                            if has_skeletal:
-                                try:
-                                    asset_obj.set_editor_property("b_used_with_skeletal_mesh", True)
-                                except Exception:
-                                    pass
-                            unreal.MaterialEditingLibrary.recompile_material(asset_obj)
-                            unreal.EditorAssetLibrary.save_loaded_asset(asset_obj)
-                            unreal.log(f"[ue_import] Auto-wired BaseColor texture (connected={ok_base}) -> {obj_path}")
-                        else:
-                            unreal.log(f"[ue_import] BaseColor texture already wired -> {obj_path}")
-                    except Exception as exc:
-                        unreal.log_warning(f"[ue_import] Material texture auto-wire skipped for {asset_id}: {exc}")
-                elif isinstance(asset_obj, (unreal.SkeletalMesh, unreal.AnimSequence, unreal.Skeleton)):
+                elif isinstance(asset_obj, (unreal.AnimSequence, unreal.Skeleton)):
                     unreal.log(f"[ue_import] Imported rigged asset ({type(asset_obj).__name__}) -> {obj_path}")
                     unreal.EditorAssetLibrary.save_loaded_asset(asset_obj)
+
+            if skeletal_meshes and imported_textures:
+                mat_name = f"M_{asset_id}"
+                mat_path = f"{asset_subdir}/{mat_name}"
+                pbr_mat = None
+                if unreal.EditorAssetLibrary.does_asset_exist(mat_path):
+                    pbr_mat = unreal.EditorAssetLibrary.load_asset(mat_path)
+                else:
+                    pbr_mat = asset_tools.create_asset(mat_name, asset_subdir, unreal.Material, unreal.MaterialFactoryNew())
+
+                if isinstance(pbr_mat, unreal.Material):
+                    base_in = unreal.MaterialEditingLibrary.get_material_property_input_node(
+                        pbr_mat, unreal.MaterialProperty.MP_BASE_COLOR
+                    )
+                    if not isinstance(base_in, unreal.MaterialExpressionTextureSample):
+                        tex_node = unreal.MaterialEditingLibrary.create_material_expression(
+                            pbr_mat, unreal.MaterialExpressionTextureSample, -380, 0
+                        )
+                        tex_node.set_editor_property("texture", imported_textures[0])
+                        unreal.MaterialEditingLibrary.connect_material_property(
+                            tex_node, "", unreal.MaterialProperty.MP_BASE_COLOR
+                        )
+                        metal_node = unreal.MaterialEditingLibrary.create_material_expression(
+                            pbr_mat, unreal.MaterialExpressionConstant, -220, 120
+                        )
+                        metal_node.set_editor_property("r", 0.0)
+                        unreal.MaterialEditingLibrary.connect_material_property(
+                            metal_node, "", unreal.MaterialProperty.MP_METALLIC
+                        )
+                        rough_node = unreal.MaterialEditingLibrary.create_material_expression(
+                            pbr_mat, unreal.MaterialExpressionConstant, -220, 220
+                        )
+                        rough_node.set_editor_property("r", 0.75)
+                        unreal.MaterialEditingLibrary.connect_material_property(
+                            rough_node, "", unreal.MaterialProperty.MP_ROUGHNESS
+                        )
+                    else:
+                        base_in.set_editor_property("texture", imported_textures[0])
+
+                    pbr_mat.set_editor_property("used_with_skeletal_mesh", True)
+                    unreal.MaterialEditingLibrary.recompile_material(pbr_mat)
+                    unreal.EditorAssetLibrary.save_loaded_asset(pbr_mat)
+                    used_skel = pbr_mat.get_editor_property("used_with_skeletal_mesh")
+
+                    for sk in skeletal_meshes:
+                        mats = list(sk.materials)
+                        for slot in mats:
+                            slot.material_interface = pbr_mat
+                        sk.materials = mats
+                        unreal.EditorAssetLibrary.save_loaded_asset(sk)
+                        unreal.log(
+                            f"[ue_import] Assigned clean PBR material {mat_path} "
+                            f"(used_with_skeletal_mesh={used_skel}, tex={imported_textures[0].get_name()}) "
+                            f"-> {sk.get_path_name()}"
+                        )
 
             imported_count += 1
             unreal.log(f"[ue_import] Imported {asset_id} ({source_kind}) -> {imported_paths}")
