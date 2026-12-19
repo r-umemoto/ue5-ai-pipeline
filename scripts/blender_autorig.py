@@ -217,16 +217,11 @@ def bind_mesh_to_armature(mesh_obj, arm_obj):
         bpy.ops.object.parent_set(type="ARMATURE_ENVELOPE")
 
 
-def push_action_to_nla(arm_obj, action_name: str, action):
+def finalize_action(arm_obj, action):
+    # Keep actions standalone (no NLA tracks) so Blender's FBX/glTF exporters never
+    # blend NLA strips (e.g. Run leg motion) into Idle when baking all actions.
     action.use_fake_user = True
-    anim = arm_obj.animation_data
-    track = anim.nla_tracks.new()
-    track.name = action_name
-    strip = track.strips.new(action_name, int(action.frame_range[0]), action)
-    strip.name = action_name
-    if hasattr(strip, "action_slot") and hasattr(action, "slots") and len(action.slots) > 0:
-        strip.action_slot = action.slots[0]
-    anim.action = None
+    arm_obj.animation_data.action = None
 
 
 def verify_glb_animations(glb_path: Path, expected_names=("Idle", "Run")):
@@ -258,14 +253,24 @@ def create_idle_action(arm_obj, h: float):
     pb = arm_obj.pose.bones
     for b in pb:
         b.rotation_mode = "XYZ"
+        b.location = (0.0, 0.0, 0.0)
+        b.rotation_euler = (0.0, 0.0, 0.0)
 
     total_frames = 48
     for f in range(0, total_frames + 1, 4):
         t = 2.0 * math.pi * (f / total_frames)
         s = math.sin(t)
 
+        # Explicitly key rest pose on legs & forearms so Idle stays firmly planted
+        for side in ("L", "R"):
+            for bone_name in (f"thigh.{side}", f"shin.{side}", f"foot.{side}", f"lower_arm.{side}"):
+                pb[bone_name].rotation_euler = (0.0, 0.0, 0.0)
+                pb[bone_name].keyframe_insert(data_path="rotation_euler", frame=f)
+
         pb["pelvis"].location = (0.0, 0.0, 0.008 * h * s)
+        pb["pelvis"].rotation_euler = (0.0, 0.0, 0.0)
         pb["pelvis"].keyframe_insert(data_path="location", frame=f)
+        pb["pelvis"].keyframe_insert(data_path="rotation_euler", frame=f)
 
         pb["chest"].rotation_euler = (math.radians(2.5 * s), 0.0, 0.0)
         pb["chest"].keyframe_insert(data_path="rotation_euler", frame=f)
@@ -278,7 +283,7 @@ def create_idle_action(arm_obj, h: float):
             pb[f"upper_arm.{side}"].keyframe_insert(data_path="rotation_euler", frame=f)
 
     bpy.ops.object.mode_set(mode="OBJECT")
-    push_action_to_nla(arm_obj, "Idle", action)
+    finalize_action(arm_obj, action)
 
 
 def create_run_action(arm_obj, h: float):
@@ -338,7 +343,7 @@ def create_run_action(arm_obj, h: float):
             pb[f"lower_arm.{side}"].keyframe_insert(data_path="rotation_euler", frame=f)
 
     bpy.ops.object.mode_set(mode="OBJECT")
-    push_action_to_nla(arm_obj, "Run", action)
+    finalize_action(arm_obj, action)
 
 
 def main():
