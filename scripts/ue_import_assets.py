@@ -24,6 +24,7 @@ def main():
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assets = manifest.get("assets", [])
+    rigged_root = project_dir / "Assets" / "Rigged"
 
     asset_tools = unreal.AssetToolsHelpers.get_asset_tools()
     results = []
@@ -32,13 +33,26 @@ def main():
 
     for item in assets:
         asset_id = item["id"]
-        glb_path = generated_dir / f"{asset_id}.glb"
         ue_dest = item.get("ue_path", "/Game/Generated")
 
-        if not glb_path.is_file():
-            unreal.log_error(f"[ue_import] Missing generated file: {glb_path}")
+        # Prefer rigged+animated .fbx (UE 5.6 Interchange imports SkeletalMesh + all AnimSequences)
+        # then .glb under Assets/Rigged/<id>/ when present.
+        rigged_fbx = rigged_root / asset_id / f"{asset_id}.fbx"
+        rigged_glb = rigged_root / asset_id / f"{asset_id}.glb"
+        if rigged_fbx.is_file():
+            src_path = rigged_fbx
+            source_kind = "rigged_fbx"
+        elif rigged_glb.is_file():
+            src_path = rigged_glb
+            source_kind = "rigged_glb"
+        else:
+            src_path = generated_dir / f"{asset_id}.glb"
+            source_kind = "static_glb"
+
+        if not src_path.is_file():
+            unreal.log_error(f"[ue_import] Missing generated file: {src_path}")
             failed_count += 1
-            results.append({"id": asset_id, "status": "missing_file", "source": str(glb_path)})
+            results.append({"id": asset_id, "status": "missing_file", "source": str(src_path)})
             continue
 
         # Clean existing asset subfolder before re-importing so UE 5.6 Interchange
@@ -48,8 +62,10 @@ def main():
             unreal.EditorAssetLibrary.delete_directory(asset_subdir)
 
         task = unreal.AssetImportTask()
-        task.filename = str(glb_path)
-        task.destination_path = ue_dest
+        task.filename = str(src_path)
+        # FBX Interchange imports directly into destination_path (unlike glTF which auto-creates <asset_id>/),
+        # so give FBX its own <ue_dest>/<asset_id> folder to isolate textures, materials, skeletons, and anims.
+        task.destination_path = asset_subdir if source_kind == "rigged_fbx" else ue_dest
         task.destination_name = asset_id
         task.automated = True
         task.replace_existing = True
@@ -92,12 +108,12 @@ def main():
                     unreal.EditorAssetLibrary.save_loaded_asset(asset_obj)
 
             imported_count += 1
-            unreal.log(f"[ue_import] Imported {asset_id} -> {imported_paths}")
-            results.append({"id": asset_id, "status": "imported", "ue_objects": imported_paths})
+            unreal.log(f"[ue_import] Imported {asset_id} ({source_kind}) -> {imported_paths}")
+            results.append({"id": asset_id, "status": "imported", "source_kind": source_kind, "ue_objects": imported_paths})
         else:
             failed_count += 1
-            unreal.log_error(f"[ue_import] Failed to import {asset_id} from {glb_path}")
-            results.append({"id": asset_id, "status": "import_failed", "source": str(glb_path)})
+            unreal.log_error(f"[ue_import] Failed to import {asset_id} from {src_path}")
+            results.append({"id": asset_id, "status": "import_failed", "source": str(src_path)})
 
     # Ensure all imported packages under /Game/Generated are saved to disk
     unreal.EditorAssetLibrary.save_directory("/Game/Generated", only_if_is_dirty=False, recursive=True)

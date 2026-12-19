@@ -146,6 +146,7 @@ flowchart LR
 | **stabilityai/sdxl-turbo** | ローカル Text-to-Image 参照画像生成 | 4ステップ高速推論（FP16） |
 | **rembg** | 参照画像の自動背景透過 | `Hunyuan3D-2` 内部前処理（`onnxruntime`） |
 | **trimesh** | `.glb` 浮遊ゴミ除去・高さ＆原点正規化 | `trimesh 5.x` |
+| **Blender (Headless)** | キャラクター自動リギング＆`Idle`/`Run` ベイク（`rig`） | `Blender 5.3.1`（`--background --python`、`.glb`＋`.fbx` 出力） |
 | **`<model-viewer>`** | 360度比較プレビュー HTML（`candidates`） | Google Model Viewer v4.0.0（ブラウザ表示用） |
 
 > **ライセンス注記**：生成に利用する各オープンウェイトモデル（`Hunyuan3D-2`、`SDXL-Turbo` 等）は、それぞれの配布元が定めるライセンス条件に従ってご利用ください。商用案件ではプロバイダ層を商用ライセンス対応モデル／外部ツール（Blender・Tripo 3D API 等）へ差し替えて同一パイプラインで運用可能です。
@@ -155,6 +156,6 @@ flowchart LR
 ## 今後の拡張ロードマップ
 
 - [x] Hunyuan3D-2 テクスチャ合成（`paint` コマンド：16GB VRAM 向け CPU オフロード＋4万ポリゴン最適化＋UE PBR マテリアル自動インポート）
-- [x] `assets_manifest.json` の指定に応じた UE5 コリジョン（SimpleBox / Convex）自動生成＆Nanite警告防止
-- [ ] キャラクター向け Auto-Rig ＋ UE 5.6 IK Retargeter 連携によるアニメーション自動適用
+- [x] `assets_manifest.json` の指定に応じた UE5 コリジョン（ComplexAsSimple）自動生成＆Nanite警告防止
+- [x] キャラクター向け Headless Blender 自動リギング＆`Idle`/`Run` アニメーションベイク（`rig` コマンド：`.glb`＋UE 5.6 `SkeletalMesh`/`AnimSequence` 完全CLIインポート）
 - [ ] マルチエンジン対応（アセット生成・正規化・360度選定層を共通化し、Unity 向け `Unity -batchmode` / `glTFast` 接続アダプタを追加）

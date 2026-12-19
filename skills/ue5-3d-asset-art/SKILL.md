@@ -29,6 +29,9 @@ Local 3D server: `../../scripts/start_3d_server.ps1`
 # Phase B4: Stop start_3d_server.ps1 to free VRAM, then bake full-color PBR textures (16GB VRAM safe)
 .\ue_pipeline.ps1 paint -Project "<project>"
 
+# Phase B5: 100% CLI headless Blender auto-rigging + Idle/Run animation baking (outputs canonical .glb + UE5 .fbx)
+.\ue_pipeline.ps1 rig -Project "<project>"
+
 # Or generate N seed candidates + standalone 360-degree preview.html
 .\ue_pipeline.ps1 candidates -Project "<project>" -Id <id> -Count 3 -Provider local_http
 

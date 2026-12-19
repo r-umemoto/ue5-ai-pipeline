@@ -7,7 +7,7 @@
 #>
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet("refs", "generate", "paint", "build", "import", "all", "candidates", "adopt")]
+    [ValidateSet("refs", "generate", "paint", "rig", "build", "import", "all", "candidates", "adopt")]
     [string]$Command,
 
     [Parameter(Mandatory = $true)]
@@ -203,10 +203,46 @@ function Invoke-Paint {
     if ($LASTEXITCODE -ne 0) { throw "3D texture painting failed (exit code $LASTEXITCODE)." }
 }
 
+function Resolve-BlenderExe {
+    $cmd = Get-Command blender -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $dirs = Get-ChildItem "C:\Program Files\Blender Foundation" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending
+    foreach ($d in $dirs) {
+        $exe = Join-Path $d.FullName "blender.exe"
+        if (Test-Path -LiteralPath $exe) { return $exe }
+    }
+    throw "Blender not found. Install via: winget install --id BlenderFoundation.Blender -e"
+}
+
+function Invoke-Rig {
+    Write-Host "`n=== Auto-Rigging & Baking Idle/Run Animations (Headless Blender) ==="
+    $blenderExe = Resolve-BlenderExe
+    $rigScript = Join-Path $PipelineRoot "scripts\blender_autorig.py"
+    $manifestPath = Join-Path $projectDir "Assets\assets_manifest.json"
+    if (-not (Test-Path -LiteralPath $manifestPath)) { throw "Manifest not found: $manifestPath" }
+
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    $targets = @($manifest.assets | Where-Object {
+        if ($Only) { $_.id -eq $Only } else { ($_.category -ieq "Character") -or ($_.rig -eq $true) }
+    })
+    if ($targets.Count -eq 0) { throw "No character/riggable assets matched." }
+
+    foreach ($asset in $targets) {
+        $aid = $asset.id
+        $inGlb = Join-Path $projectDir "Assets\Generated\$aid.glb"
+        $outGlb = Join-Path $projectDir "Assets\Rigged\$aid\$aid.glb"
+        if (-not (Test-Path -LiteralPath $inGlb)) { throw "Input mesh missing: $inGlb" }
+        Write-Host "[ue-pipeline] Rigging '$aid' with $blenderExe ..."
+        & $blenderExe --background --factory-startup --python-exit-code 1 --python $rigScript -- --input $inGlb --output $outGlb
+        if ($LASTEXITCODE -ne 0) { throw "Blender auto-rigging failed for '$aid' (exit code $LASTEXITCODE)." }
+    }
+}
+
 switch ($Command) {
     "refs"       { Invoke-Refs }
     "generate"   { Invoke-Generate }
     "paint"      { Invoke-Paint }
+    "rig"        { Invoke-Rig }
     "build"      { Invoke-Build }
     "import"     { Invoke-Import }
     "candidates" { Invoke-Candidates }
