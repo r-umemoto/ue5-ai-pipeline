@@ -74,9 +74,9 @@ def main() -> int:
         category = str(asset.get("category", "")).lower()
         if category == "character":
             full_prompt = (
-                f"a solo collectible toy figurine of {base_prompt}, "
-                f"single isolated figure standing upright in the exact center, full body head to feet, "
-                f"front view, pure flat white background, studio product photo"
+                f"3D Pixar character render of {base_prompt}, "
+                f"standing straight facing front, symmetrical A-pose, "
+                f"full body head to shoes, pure white background, studio lighting"
             )
         else:
             full_prompt = (

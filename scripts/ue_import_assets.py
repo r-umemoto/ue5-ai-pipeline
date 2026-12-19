@@ -60,9 +60,9 @@ def main():
 
         imported_paths = list(task.imported_object_paths) if task.imported_object_paths else []
         if imported_paths:
-            # Post-process imported StaticMeshes:
-            # 1) Disable Nanite (avoids M_Default bUsedWithNanite warning)
-            # 2) Configure collision using headless-safe BodySetup property (no EditorSubsystem needed)
+            # Post-process imported meshes:
+            # - StaticMesh: disable Nanite + configure headless-safe BodySetup collision
+            # - SkeletalMesh / AnimSequence: log cleanly for rigged .glb support
             collision_mode = str(item.get("collision", "Complex" if str(item.get("category", "")).lower() == "prop" else "None")).lower()
             for obj_path in imported_paths:
                 asset_obj = unreal.EditorAssetLibrary.load_asset(obj_path)
@@ -86,6 +86,9 @@ def main():
                                 unreal.log(f"[ue_import] Verified collision_trace_flag={flag_now} -> {asset_id}")
                         except Exception as exc:
                             unreal.log_warning(f"[ue_import] Collision setup skipped for {asset_id}: {exc}")
+                    unreal.EditorAssetLibrary.save_loaded_asset(asset_obj)
+                elif isinstance(asset_obj, (unreal.SkeletalMesh, unreal.AnimSequence, unreal.Skeleton)):
+                    unreal.log(f"[ue_import] Imported rigged asset ({type(asset_obj).__name__}) -> {obj_path}")
                     unreal.EditorAssetLibrary.save_loaded_asset(asset_obj)
 
             imported_count += 1
