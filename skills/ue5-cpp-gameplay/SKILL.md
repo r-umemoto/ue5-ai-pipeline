@@ -34,4 +34,5 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File "../../ue_pipeline.ps1" build -Pro
   ```
 - **Runtime-Spawned AI:** Always set `AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;` in `ACharacter` constructors so `AddMovementInput()` moves dynamically spawned AI pawns.
 - **Asset Preloading (No Play-Start Pop-In):** Avoid calling `LoadObject<UStaticMesh>()` inside `BeginPlay()` for core gameplay assets. Preload small/medium assets via `ConstructorHelpers::FObjectFinder<UStaticMesh>` (or `UPROPERTY` references / `FStreamableManager` with a loading screen for large levels) so meshes and PBR textures appear immediately on frame 1.
+- **glTF Character Facing Alignment:** Hunyuan3D / glTF front-facing meshes (`+Z`) import facing UE `+Y`. Apply a base `Yaw = -90.0f` offset on character `VisualMesh` components (just like UE's Mannequin) and compose procedural lean/tilt as `MotionQ * BaseYawQ`.
 - **Live Coding Lock:** If UnrealBuildTool reports `Unable to build while Live Coding is active`, ask the user to close Unreal Editor before rebuilding.
