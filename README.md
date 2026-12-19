@@ -123,7 +123,9 @@ flowchart LR
 
 ## 実証デモ（Showcase）
 
-- **[ue5-onigokko](https://github.com/r-umemoto/ue5-onigokko)**：本パイプラインのみで構築した UE 5.6.1 C++ 鬼ごっこゲーム（鬼・逃走者・木箱・石柱の全4アセットをローカル無料 AI で生成→自動インポート、カウントダウン・タイマー・ダッシュスタミナ・障害物回避 AI・純 C++ HUD までエディタ手作業ゼロで実装）
+- **[ue5-onigokko](https://github.com/r-umemoto/ue5-onigokko)**：本パイプラインのみで構築した UE 5.6.1 C++ 鬼ごっこゲーム（鬼・逃走者・木箱・石柱の全4アセットをローカル無料 AI で生成→2K PBR テクスチャ合成→自動リギング＆`Idle`/`Run` ベイク→自動インポート、カウントダウン・タイマー・ダッシュスタミナ・障害物回避 AI・純 C++ HUD までエディタ手作業ゼロで実装）
+
+![UE5 Onigokko 実機プレイデモ](https://raw.githubusercontent.com/r-umemoto/ue5-onigokko/main/docs/gameplay_demo.gif)
 
 ---
 
