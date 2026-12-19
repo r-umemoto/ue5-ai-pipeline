@@ -26,6 +26,9 @@ Local 3D server: `../../scripts/start_3d_server.ps1`
 # Phase B3: Generate real 3D meshes (auto floater removal + height/pivot normalization)
 .\ue_pipeline.ps1 generate -Project "<project>" -Provider local_http
 
+# Phase B4: Stop start_3d_server.ps1 to free VRAM, then bake full-color PBR textures (16GB VRAM safe)
+.\ue_pipeline.ps1 paint -Project "<project>"
+
 # Or generate N seed candidates + standalone 360-degree preview.html
 .\ue_pipeline.ps1 candidates -Project "<project>" -Id <id> -Count 3 -Provider local_http
 

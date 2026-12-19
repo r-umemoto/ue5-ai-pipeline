@@ -100,8 +100,10 @@ flowchart LR
 # 4. ローカル 3D サーバー起動（別ターミナル）
 .\scripts\start_3d_server.ps1
 
-# 5. 本番 3D 生成 → UE 5.6 自動差し替え
+# 5. 本番 3D 生成 → フルカラー PBR テクスチャ焼き付け → UE 5.6 自動差し替え
 .\ue_pipeline.ps1 generate -Project "D:\workspace\ue5-onigokko" -Provider local_http
+# （別ターミナルの start_3d_server.ps1 を停止して VRAM 解放後）
+.\ue_pipeline.ps1 paint -Project "D:\workspace\ue5-onigokko"
 .\ue_pipeline.ps1 import -Project "D:\workspace\ue5-onigokko"
 ```
 
@@ -152,7 +154,7 @@ flowchart LR
 
 ## 今後の拡張ロードマップ
 
+- [x] Hunyuan3D-2 テクスチャ合成（`paint` コマンド：16GB VRAM 向け CPU オフロード＋4万ポリゴン最適化＋UE PBR マテリアル自動インポート）
 - [ ] `assets_manifest.json` の指定に応じた UE5 コリジョン（SimpleBox / Convex）自動生成
-- [ ] Hunyuan3D-2 テクスチャ合成（`--enable_tex`＋省 VRAM オフロード）＆ UE マテリアル自動適用
 - [ ] キャラクター向け Auto-Rig ＋ UE 5.6 IK Retargeter 連携によるアニメーション自動適用
 - [ ] マルチエンジン対応（アセット生成・正規化・360度選定層を共通化し、Unity 向け `Unity -batchmode` / `glTFast` 接続アダプタを追加）

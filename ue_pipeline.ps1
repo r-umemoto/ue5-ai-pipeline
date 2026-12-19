@@ -7,7 +7,7 @@
 #>
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet("refs", "generate", "build", "import", "all", "candidates", "adopt")]
+    [ValidateSet("refs", "generate", "paint", "build", "import", "all", "candidates", "adopt")]
     [string]$Command,
 
     [Parameter(Mandatory = $true)]
@@ -184,9 +184,29 @@ function Invoke-Refs {
     if ($LASTEXITCODE -ne 0) { throw "Reference image generation failed (exit code $LASTEXITCODE)." }
 }
 
+function Invoke-Paint {
+    Write-Host "`n=== Painting Full-Color PBR Textures (Hunyuan3D-2 Paint, CPU Offload) ==="
+    $script = Join-Path $PipelineRoot "scripts\paint_3d.py"
+    $venvPy = Join-Path $PipelineRoot ".venv-3d\Scripts\python.exe"
+    if (-not (Test-Path -LiteralPath $venvPy)) {
+        throw "3D AI venv not found. Run .\scripts\setup_hunyuan3d.ps1 first."
+    }
+    $cacheDir = Join-Path $PipelineRoot ".cache"
+    $env:HF_HOME = Join-Path $cacheDir "huggingface"
+    $env:U2NET_HOME = Join-Path $cacheDir "u2net"
+    $env:HY3DGEN_MODELS = Join-Path $cacheDir "hy3dgen"
+    New-Item -ItemType Directory -Path $env:HF_HOME, $env:U2NET_HOME, $env:HY3DGEN_MODELS -Force | Out-Null
+
+    $paintArgs = @($script, "--project", $projectDir)
+    if ($Only) { $paintArgs += @("--only", $Only) }
+    & $venvPy @paintArgs
+    if ($LASTEXITCODE -ne 0) { throw "3D texture painting failed (exit code $LASTEXITCODE)." }
+}
+
 switch ($Command) {
     "refs"       { Invoke-Refs }
     "generate"   { Invoke-Generate }
+    "paint"      { Invoke-Paint }
     "build"      { Invoke-Build }
     "import"     { Invoke-Import }
     "candidates" { Invoke-Candidates }
