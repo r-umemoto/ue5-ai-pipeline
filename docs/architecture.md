@@ -9,7 +9,7 @@
 ```mermaid
 flowchart TD
     L1["Layer 1: ID契約層<br/>Assets/assets_manifest.json"]
-    L2["Layer 2: 3D生成・正規化層<br/>generate_ref_images.py / generate_3d.py / manage_candidates.py"]
+    L2["Layer 2: 3D生成・テクスチャ・リグ層<br/>generate_ref_images.py / generate_3d.py / paint_3d.py / blender_autorig.py / manage_candidates.py"]
     L3["Layer 3: UE5自動化層<br/>ue_import_assets.py / UnrealBuildTool"]
     L4["Layer 4: エージェント連携層<br/>skills/ue5-game-pipeline/SKILL.md"]
 
@@ -25,16 +25,20 @@ flowchart TD
 - すべての参照は **`assets_manifest.json` の `id`（例：`char_oni`）** を起点とし、UE 5.6 Interchange の出力規約（`<ue_path>/<id>/StaticMeshes/<id>.<id>`）で一意に解決されます。
 - これにより、モデル差し替えのための手書き対応表や C++ 書き換えが不要になります。
 
-### Layer 2: プラガブル 3D 生成＆品質正規化
+### Layer 2: プラガブル 3D 生成・テクスチャ合成・自動リギング
 - **`procedural` プロバイダ**：Python 標準ライブラリのみでバイナリ glTF 2.0（`.glb`）を生成。外部ライブラリ不要でミリ秒単位の白箱出力が可能。
 - **`local_http` プロバイダ**：`Assets/References/<id>.png` を Base64 送信し、ローカル CUDA サーバー（`Hunyuan3D-2mini`）から `.glb` を取得。
 - **`trimesh` 自動正規化パイプライン**：
   1. 連結成分分解（`split`）により最大メッシュ本体以外（浮遊ゴミ／フローター）を自動除去
   2. `target_height_cm`（メートル換算）へ厳密スケーリング
   3. X/Z 中央・Y 最小（足元）を原点 `(0, 0, 0)` に平行移動し、UE5（Z-up / cm）へ無補正で接地
+- **`paint_3d.py`（2K PBR テクスチャ合成）**：`Hunyuan3D-2 Paint`（`enable_model_cpu_offload()` で 16GB VRAM 収容）により4万ポリゴン最適化＋UV展開＋フルカラーテクスチャを焼き付け。
+- **`blender_autorig.py`（Headless 自動リギング＆アニメーション）**：Blender 5.3.1 を `--background` 起動し、メッシュ断面計測から17ボーン人型リグを構築（`ARMATURE_AUTO` → `ARMATURE_ENVELOPE` フォールバック）＋`Idle`/`Run` をベイク。エンジン非依存の標準 `.glb`（GLB ヘッダー検証付き）と UE 5.6 取り込み用 `.fbx`（PNG テクスチャ付き）を同時出力。
 
 ### Layer 3: UE 5.6 ヘッドレス自動化
-- `UnrealEditor-Cmd.exe -run=pythonscript -NullRHI` により、GUI を開かずに `.glb` を一括 `.uasset` 化。
+- `UnrealEditor-Cmd.exe -run=pythonscript -NullRHI` により、GUI を開かずに `.glb` / `.fbx` を一括 `.uasset` 化。
+- `Assets/Rigged/<id>/<id>.fbx`（または `.glb`）が存在すれば自動的にリグ済みアセットを優先取り込みし、`SkeletalMesh`・`Skeleton`・`PhysicsAsset`・`AnimSequence`（`Idle`/`Run`）を生成。さらに `used_with_skeletal_mesh=True` を立てたクリーンな専用 PBR マテリアル（`M_<id>`）を自動生成・割り当て。
+- プロップ（`StaticMesh`）は Nanite を無効化し、ヘッドレス安全な `BodySetup.collision_trace_flag = CTF_USE_COMPLEX_AS_SIMPLE` を自動設定。
 - 結果を機械可読な `Assets/import_report.json` に出力し、全アセットのインポート成否を自動検証。
 - C++ ビルドは `Engine\Build\BatchFiles\Build.bat` を経由して `UnrealBuildTool` を直接実行。
 
@@ -65,9 +69,9 @@ sequenceDiagram
     CLI->>UE: 正規化＆ヘッドレス自動インポート＋adopted_assets.json記録
     UE-->>Human: ゲーム内キャラがコード変更ゼロで差し替わり
 
-    Note over Human,UE: パターンB: 外部ツール(Blender等)の完成モデルへ差し替え
-    Human->>CLI: adopt -Id char_oni -File "D:\Models\oni_final.glb"
-    CLI->>UE: 同じ正規化＆自動インポートを実行
+    Note over Human,UE: パターンB: 外部ツール(Blender等)の静的モデル / リグ済みモデルへ差し替え
+    Human->>CLI: adopt -Id char_oni -File "D:\Models\oni_final.glb"（または pro_rigged.fbx -Rigged）
+    CLI->>UE: 静的は正規化・リグ済みはボーン/アニメ無傷のまま Assets/Rigged/ へ配置＆自動インポート
     UE-->>Human: 本番モデルへ無痛差し替え完了
 ```
 
@@ -94,12 +98,24 @@ sequenceDiagram
 2. **白箱円柱メッシュが縦に半分欠けて見える問題**
    - **原因特定**：手続き型 `.glb` 生成時の側面三角形の巻き順が内向きでバックフェースカリングが発生。
    - **パイプライン側での根本対策**：`generate_3d.py` の右手法線・反時計回り巻き順を修正。
-3. **UE 5.6 実機固有の落とし穴（SM6・静的ライティング・動的 AI）**
-   - **パイプライン側での根本対策**：`DefaultEngine.ini` の DX12/SM6・`r.AllowStaticLighting=False`、動的スポーン時の `AutoPossessAI = PlacedInWorldOrSpawned`、Interchange 出力パス規約（`<ue_path>/<id>/StaticMeshes/<id>.<id>`）を `SKILL.md` と `docs/usage.md` に標準知識として蓄積。
+3. **UE 5.6 実機固有の落とし穴（SM6・静的ライティング・動的 AI・コリジョン・Interchange）**
+   - **パイプライン側での根本対策**：`DefaultEngine.ini` の DX12/SM6・`r.AllowStaticLighting=False`、動的スポーン時の `AutoPossessAI = PlacedInWorldOrSpawned`、静的 `.glb` 上書き時の白マテリアル化防止（事前フォルダ削除）と `CTF_USE_COMPLEX_AS_SIMPLE` 自動設定を標準化。
+4. **UE 5.6 glTF Interchange の骨格アニメ非対応＆FBX マテリアル未結線問題**
+   - **原因特定**：①UE 5.6 の glTF Interchange は `.glb` 内の `AnimSequence` をスキップする制約があり、②FBX Interchange は埋め込みテクスチャを `Texture2D` として取り込むものの `Material_0` の `BaseColor` 結線と `used_with_skeletal_mesh` フラグを落とすケースがあった。
+   - **パイプライン側での根本対策**：`blender_autorig.py` が汎用 `.glb` と UE5 用 `.fbx`（PNG テクスチャ付き）を同時出力し、`ue_import_assets.py` が `SkeletalMesh` 用にクリーンな PBR マテリアル（`M_<id>`、`used_with_skeletal_mesh=True`）を自動生成・全スロット割り当てする仕組みを標準搭載。
 
 ---
 
-## 5. リポジトリ構成
+## 5. パイプラインと UE5 仕上げの責務境界（精密アニメーション・複雑モデルへの考え方）
+
+- **パイプラインの責務（0 → 70点）**：テキスト仕様から「遊べる C++ コア」「フルカラー PBR モデル」「標準ボーン構造の `SkeletalMesh`＋基本 `Idle`/`Run`」までを 100% CLI で自動生成し、ゲーム性の検証速度を最大化する。
+- **UE5 側・ハイブリッド差し替えの責務（70 → 100点）**：
+  - **フットスライディング（スケート感）の解消**：移動速度と歩幅の厳密同期はアセット品質ではなくゲーム側のロコモーション制御の問題であるため、仕上げ段階では出力済みの標準 `SkeletalMesh`/`AnimSequence` をそのまま UE5 の `Animation Blueprint`（`BlendSpace 1D` / `Root Motion` / `Stride Warping`＋`Foot IK`）へ接続する。
+  - **複雑モデルのリギング精度**：ルールベース 17 ボーンでは破綻しやすい複雑な衣装・装備・非人型モデルは、`adopt -File <pro_rigged.fbx> -Rigged` でプロ制作リグへ差し替えるか、将来的に `rig` ステージ内部を AI Auto-Rigging モデル（UniRig 系等）へ置換して対応する。
+
+---
+
+## 6. リポジトリ構成
 
 ```text
 ue5-ai-pipeline/
@@ -111,17 +127,20 @@ ue5-ai-pipeline/
 │   └── usage.md                      # 導入・運用ガイド
 ├── agents/                           # 責務分離された専門サブエージェント群
 │   ├── ue-gameplay-engineer.md       # UE 5.6 C++・AI・HUD・レベル・ビルド専任
-│   └── ue-asset-artist.md            # manifest・参照画像目視検品・3D生成・プレビュー＆採用専任
+│   └── ue-asset-artist.md            # manifest・参照画像目視検品・3D生成・リグ・採用専任
 ├── skills/                           # 役割別のオンデマンド手順書
 │   ├── ue5-game-pipeline/SKILL.md    # 統括コーディネータ用
 │   ├── ue5-cpp-gameplay/SKILL.md     # C++実装・UE 5.6標準知識
-│   └── ue5-3d-asset-art/SKILL.md     # 3D生成・目視検品・VRAM管理
+│   └── ue5-3d-asset-art/SKILL.md     # 3D生成・テクスチャ・リグ・VRAM管理
 └── scripts/
     ├── generate_ref_images.py        # ローカル無料 Text-to-Image (SDXL-Turbo)
     ├── generate_3d.py                # 3D生成CLI (procedural / local_http + trimesh正規化)
-    ├── manage_candidates.py          # 複数候補生成・360度プレビューHTML・採用台帳
-    ├── ue_import_assets.py           # UE 5.6 ヘッドレス Python 自動インポータ
+    ├── paint_3d.py                   # 2K PBRテクスチャ合成 (Hunyuan3D-2 Paint, CPUオフロード)
+    ├── blender_autorig.py            # Headless Blender 自動リギング＆Idle/Runベイク (.glb + .fbx)
+    ├── manage_candidates.py          # 複数候補生成・360度プレビューHTML・採用台帳 (静的/リグ済み対応)
+    ├── ue_import_assets.py           # UE 5.6 ヘッドレス Python 自動インポータ (PBR/コリジョン自動設定)
     ├── setup_hunyuan3d.ps1           # 独立仮想環境＆PyTorch CUDA＆Hunyuan3D-2構築
+    ├── setup_texgen.ps1              # テクスチャ合成用 CUDA 12.4 隔離ビルド環境構築
     ├── start_3d_server.ps1           # ローカル 3D API サーバー起動
     └── register_agy_skill.ps1        # Antigravity plugins.json 参照登録（コピー不要）
 ```

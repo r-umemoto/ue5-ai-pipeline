@@ -2,7 +2,7 @@
 
 **Unreal Engine 5.6+ 向け・ゲーム非依存の AI 駆動ゲーム開発＆無料ローカル 3D アセット自動生成パイプライン**
 
-仕様とアセット定義（`assets_manifest.json`）から、**白箱プロトタイプ生成 → C++ 自動ビルド検証 → ローカル GPU による無料 3D モデル生成 → 360度比較プレビュー＆人間選定 → UE 5.6 ヘッドレス自動インポート** までを一気通貫で自動化する汎用ツールキットです。
+仕様とアセット定義（`assets_manifest.json`）から、**白箱プロトタイプ生成 → C++ 自動ビルド検証 → ローカル GPU による無料 3D モデル生成 → 2K PBR テクスチャ合成 → Headless Blender 自動リギング＆アニメーションベイク → 360度比較プレビュー＆人間選定 → UE 5.6 ヘッドレス自動インポート** までを一気通貫で自動化する汎用ツールキットです。
 
 ---
 
@@ -28,15 +28,18 @@ flowchart LR
         CLI -- "Phase A: 白箱" --> Proc["Procedural .glb<br/>(標準ライブラリのみ・即生成)"]
         CLI -- "Phase B: 参照画像" --> T2I["SDXL-Turbo<br/>(ローカル無料・単体フィギュア補正)"]
         T2I --> I23D["Hunyuan3D-2mini<br/>(ローカルCUDA API・無料)"]
-        CLI -- "外部モデル" --> Ext["Blender / 外部 .glb"]
+        CLI -- "外部モデル" --> Ext["Blender / 外部 .glb・.fbx"]
     end
 
     Proc --> Norm["trimesh 自動正規化<br/>(浮遊ゴミ除去 / 高さcm / 足元原点)"]
     I23D --> Norm
-    Ext --> Norm
+    Norm --> Paint["Hunyuan3D-2 Paint<br/>(2K PBRテクスチャ合成)"]
+    Paint --> Rig["Headless Blender<br/>(17ボーン自動リグ & Idle/Runベイク)"]
+    Ext -- "静的 .glb" --> Norm
+    Ext -- "リグ済み .fbx/.glb<br/>(adopt -Rigged)" --> Curate
 
-    Norm --> Curate{"人間による選定<br/>(candidates / preview.html / adopt)"}
-    Curate --> UEImp["UE 5.6 ヘッドレス Python<br/>(Interchange 自動インポート)"]
+    Rig --> Curate{"人間による選定 / 差し替え<br/>(candidates / preview.html / adopt)"}
+    Curate --> UEImp["UE 5.6 ヘッドレス Python<br/>(SkeletalMesh / AnimSequence / PBR自動インポート)"]
     CLI -- "C++ 検証" --> UBT["UnrealBuildTool<br/>(C++ ビルド検証)"]
 
     UEImp --> Game["UE 5.6 ゲームプロジェクト<br/>(/Game/Generated/...)"]
@@ -49,10 +52,11 @@ flowchart LR
 
 - **ゲーム非依存＆パス非依存設計**：`UE_ROOT` 自動検出と `-Project` 引数により、どの UE5 プロジェクトからも共通利用可能
 - **2段階アセット生成（`procedural` / `local_http`）**：白箱で高速にゲームループを固め、C++ コードを1行も変えずに本番 3D モデルへ差し替え
-- **完全無料ローカル AI スタック**：`stabilityai/sdxl-turbo`（Text-to-Image）＋ `tencent/Hunyuan3D-2mini`（Image-to-3D）を独立仮想環境 `.venv-3d` に隔離
+- **完全無料ローカル AI スタック**：`stabilityai/sdxl-turbo`（参照画像）＋ `tencent/Hunyuan3D-2mini`（3D化）＋ `Hunyuan3D-2 Paint`（2K PBRテクスチャ合成）を独立仮想環境 `.venv-3d` に隔離
+- **100% CLI ヘッドレス自動リギング＆アニメーション（`rig`）**：Blender `--background` で17ボーン人型リグと `Idle`/`Run` を自動ベイクし、汎用 `.glb` と UE 5.6 用 `.fbx` を同時出力（UE5 側で `SkeletalMesh`・`AnimSequence`・専用 PBR マテリアルを自動設定）
 - **品質ガードレール**：キャラシート化防止プロンプト補正 ＋ `trimesh` 最大連結成分抽出による浮遊ゴミ（フローター）自動除去
 - **Human-in-the-Loop 選定（`candidates` / `adopt`）**：複数候補をブラウザで 360度比較できるスタンドアロン HTML（`<model-viewer>`）を自動出力し、採用履歴を `adopted_assets.json` に記録
-- **外部 `.glb` 無痛差し替え**：終盤に Blender 等でブラッシュアップした外部モデルを `adopt -File <path.glb>` で即座に差し替え可能
+- **ハイブリッド外部差し替え（静的 `.glb` / リグ済み `.fbx`・`.glb`）**：終盤に Blender 等でブラッシュアップしたモデルやプロ制作のリグ済みアセットを `adopt -File <path> [-Rigged]` でボーン・アニメ無傷のまま即座に差し替え可能
 - **Antigravity マルチエージェントプラグイン同梱（常駐ルールなし）**：`ue-gameplay-engineer`（C++・HUD・ビルド）と `ue-asset-artist`（参照画像目視検品・3D生成・360度プレビュー）の2専門サブエージェント＋3スキルを同梱し、ゲーム開発時のみオンデマンド起動
 
 ---
@@ -100,11 +104,15 @@ flowchart LR
 # 4. ローカル 3D サーバー起動（別ターミナル）
 .\scripts\start_3d_server.ps1
 
-# 5. 本番 3D 生成 → フルカラー PBR テクスチャ焼き付け → UE 5.6 自動差し替え
+# 5. 本番 3D 生成 → 2K PBR テクスチャ合成 → 自動リギング → UE 5.6 自動差し替え
 .\ue_pipeline.ps1 generate -Project "D:\workspace\ue5-onigokko" -Provider local_http
 # （別ターミナルの start_3d_server.ps1 を停止して VRAM 解放後）
 .\ue_pipeline.ps1 paint -Project "D:\workspace\ue5-onigokko"
+.\ue_pipeline.ps1 rig -Project "D:\workspace\ue5-onigokko"
 .\ue_pipeline.ps1 import -Project "D:\workspace\ue5-onigokko"
+
+# 6. （任意）外部で仕上げたリグ済みモデルへのハイブリッド差し替え
+.\ue_pipeline.ps1 adopt -Project "D:\workspace\ue5-onigokko" -Id char_oni -File "D:\Models\pro_oni_rigged.fbx" -Rigged
 ```
 
 詳細な手順・コマンド一覧・トラブルシューティングはドキュメントを参照してください：
@@ -153,9 +161,23 @@ flowchart LR
 
 ---
 
+## 現在の適用範囲・技術的課題と運用方針（Known Limitations）
+
+本パイプラインは **「0 → 70点（遊べるコア・フルカラーモデル・基本スケルトン）を数分で完全自動生成する」** 領域に最適化しています。精密なアニメーション表現や複雑なキャラクター構造には現時点で以下の技術的課題があり、**UE5 側での仕上げ（70 → 100点）** および **ハイブリッド差し替え** を前提とした責務分離を採用しています。
+
+| 課題領域 | 現状の限界 | パイプライン／運用上のアプローチ |
+| :--- | :--- | :--- |
+| **精密なロコモーション（フットスライディング／スケート感）** | In-place の `Idle`/`Run` 2クリップ切替＋簡易 `PlayRate` 同期のため、加減速時や歩幅と実移動速度のズレで足が滑って見える場合がある（見下ろし視点・デフォルメ作品では許容範囲だが、精密アクションには不足） | パイプラインは UE5 標準の `SkeletalMesh` / `Skeleton` / `AnimSequence` として出力するため、製品仕上げ時は UE5 側の **Animation Blueprint（`BlendSpace 1D` / `Root Motion` / `Stride Warping`＋`Foot IK` / `Motion Matching`）** へそのまま接続して解消する |
+| **複雑なモデルでの自動リギング精度** | `blender_autorig.py` は身長比ベースの 17 ボーン配置＋エンベロープウェイトのため、マント・スカート・尻尾・武器持ち・非対称鎧・四足獣などでは関節位置やスキンウェイトが破綻しやすい | `rig` ステージを標準 `.glb`/`.fbx` 契約で疎結合化しているため、①将来的な **AI Auto-Rigging モデル（UniRig 系等）** への差し替えが容易、②主役キャラ等だけ `adopt -File <pro_rigged.fbx> -Rigged` でプロ制作リグへ無痛差し替えできるハイブリッド運用に対応 |
+| **ストア公開・商用利用時の追加要素** | BGM/SE、VFX（ヒット演出等）、タイトル／設定 UI、配布用 `Shipping` パッケージング、および利用モデルの商用ライセンス確認はパイプライン外 | プロトタイプで面白さを検証した作品に対してのみ、音・演出・UI を追加し、商用利用時はプロバイダ層を商用ライセンス対応モデルや外部制作アセットへ差し替える |
+
+---
+
 ## 今後の拡張ロードマップ
 
 - [x] Hunyuan3D-2 テクスチャ合成（`paint` コマンド：16GB VRAM 向け CPU オフロード＋4万ポリゴン最適化＋UE PBR マテリアル自動インポート）
 - [x] `assets_manifest.json` の指定に応じた UE5 コリジョン（ComplexAsSimple）自動生成＆Nanite警告防止
-- [x] キャラクター向け Headless Blender 自動リギング＆`Idle`/`Run` アニメーションベイク（`rig` コマンド：`.glb`＋UE 5.6 `SkeletalMesh`/`AnimSequence` 完全CLIインポート）
+- [x] キャラクター向け Headless Blender 自動リギング＆`Idle`/`Run` アニメーションベイク（`rig` コマンド：`.glb`＋UE 5.6 `SkeletalMesh`/`AnimSequence` 完全CLIインポート＋リグ済み外部 `adopt -Rigged` 対応）
+- [ ] ロコモーション精度向上（`Walk`/`Run`/`Sprint` マルチクリップ生成 ＋ UE5 `BlendSpace 1D` / `Stride Warping` / `Foot IK` テンプレート自動連携によるフットスライディング解消）
+- [ ] AI ベース自動リギング（UniRig 系等のローカル推論モデル）への `rig` ステージ差し替えによる複雑モデル（マント・装備品・非人型）対応
 - [ ] マルチエンジン対応（アセット生成・正規化・360度選定層を共通化し、Unity 向け `Unity -batchmode` / `glTFast` 接続アダプタを追加）
