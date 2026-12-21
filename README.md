@@ -84,13 +84,13 @@ flowchart LR
 
 ## マルチエージェント分業構成（Antigravity プラグイン）
 
-`.\scripts\register_agy_skill.ps1` を実行すると、`~/.gemini/config/plugins.json` へコピー不要で参照登録されます（常駐ルール 0 件のため、ゲーム以外の会話には影響しません）。
+`.\scripts\register_agy_skill.ps1` を実行すると、`~/.gemini/config/plugins.json` へコピー不要で参照登録されるとともに、実行環境に合わせた `mcp_config.json`（Git 管理外・見本は [mcp_config.example.json](./mcp_config.example.json)）が自動生成されます（常駐ルール 0 件のため、ゲーム以外の会話には影響しません）。
 
 | 役割 | サブエージェント / スキル | 担当範囲・品質ゲート |
 | :--- | :--- | :--- |
-| **統括（Coordinator）** | `ue5-game-pipeline` Skill | 要件整理、ID 契約の合意、専門エージェントへの並列委譲、人間へのプレビュー提示＆承認管理 |
-| **ゲームプレイ実装** | `ue-gameplay-engineer` / `ue5-cpp-gameplay` | `Source/` C++・AI・純 C++ HUD・`DefaultEngine.ini`・レベル自動生成・`UnrealBuildTool` ビルド検証 |
-| **3D アセット＆検品** | `ue-asset-artist` / `ue5-3d-asset-art` | `assets_manifest.json`・`SDXL-Turbo` 参照画像生成＋**必須目視検品**・`Hunyuan3D-2mini` 生成・`candidates`/`adopt`・VRAM 解放 |
+| **統括（Coordinator）** | `ue5-game-pipeline` Skill | 要件整理、ID 契約の合意（UE5 / Unity）、専門エージェントへの並列委譲、人間へのプレビュー提示＆承認管理 |
+| **ゲームプレイ実装** | `ue-gameplay-engineer` / `ue5-cpp-gameplay` | UE5 `Source/` C++・AI・純 C++ HUD・`DefaultEngine.ini`・レベル自動生成・`UnrealBuildTool` ビルド検証 |
+| **3D アセット＆検品** | `ue-asset-artist` / `ue5-3d-asset-art` | エンジン非依存 `assets_manifest.json`・`SDXL-Turbo` 参照画像生成＋**必須目視検品**・`Hunyuan3D-2mini` 生成・`paint`/`rig`/`candidates`/`adopt`・VRAM 解放 |
 
 ---
 
@@ -190,7 +190,7 @@ flowchart LR
 | **Blender (Headless)** | キャラクター自動リギング＆`Idle`/`Run` ベイク（`rig`） | `Blender 5.3.1`（`--background --python`、`.glb`＋`.fbx` 出力） |
 | **`<model-viewer>`** | 360度比較プレビュー HTML（`candidates`） | Google Model Viewer v4.0.0（ブラウザ表示用） |
 
-> **ライセンス注記**：生成に利用する各オープンウェイトモデル（`Hunyuan3D-2`、`SDXL-Turbo` 等）は、それぞれの配布元が定めるライセンス条件に従ってご利用ください。商用案件ではプロバイダ層を商用ライセンス対応モデル／外部ツール（Blender・Tripo 3D API 等）へ差し替えて同一パイプラインで運用可能です。
+> **ライセンス注記**：本リポジトリのソースコードは [MIT License](./LICENSE) のもとで公開されています。生成に利用する各オープンウェイトモデル（`Hunyuan3D-2`、`SDXL-Turbo` 等）は、それぞれの配布元が定めるライセンス条件に従ってご利用ください。商用案件ではプロバイダ層を商用ライセンス対応モデル／外部ツール（Blender・Tripo 3D API 等）へ差し替えて同一パイプラインで運用可能です。
 
 ---
 

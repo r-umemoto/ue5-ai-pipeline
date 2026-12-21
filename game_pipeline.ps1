@@ -62,6 +62,7 @@ $PipelineRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 # Load Core utilities & Adapter Contract (100% engine-agnostic)
 . (Join-Path $PipelineRoot "core\env.ps1")
 . (Join-Path $PipelineRoot "core\python_resolver.ps1")
+. (Join-Path $PipelineRoot "core\process_runner.ps1")
 . (Join-Path $PipelineRoot "adapters\adapter_contract.ps1")
 . (Join-Path $PipelineRoot "core\adapter_loader.ps1")
 
@@ -88,35 +89,7 @@ function Invoke-CoreProcess {
     )
 
     $effectiveTimeout = if ($TimeoutSeconds -gt 0) { $TimeoutSeconds } else { $DefaultTimeout }
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $FilePath
-    $psi.UseShellExecute = $false
-    if ($psi.PSObject.Properties.Name -contains "ArgumentList") {
-        foreach ($arg in $Arguments) {
-            [void]$psi.ArgumentList.Add([string]$arg)
-        }
-    } else {
-        $escaped = $Arguments | ForEach-Object {
-            $s = [string]$_
-            if ($s -match '[\s"]') { '"' + ($s -replace '"', '\"') + '"' } else { $s }
-        }
-        $psi.Arguments = ($escaped -join " ")
-    }
-
-    $proc = [System.Diagnostics.Process]::Start($psi)
-    $timeoutMs = [Math]::Max(1, $effectiveTimeout) * 1000
-    if (-not $proc.WaitForExit($timeoutMs)) {
-        try {
-            & taskkill /PID $proc.Id /T /F 2>$null | Out-Null
-        } catch {
-            try { $proc.Kill() } catch {}
-        }
-        throw "TimeoutError: $StepLabel exceeded timeout of ${effectiveTimeout}s."
-    }
-
-    if ($proc.ExitCode -ne 0) {
-        throw "$StepLabel failed (exit code $($proc.ExitCode))."
-    }
+    Invoke-ExternalProcess -FilePath $FilePath -Arguments $Arguments -TimeoutSeconds $effectiveTimeout -StepLabel $StepLabel
 }
 
 function Get-CorePythonOrThrow {

@@ -14,25 +14,49 @@ Tools exposed:
 import importlib.util
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable, Optional
 
 from mcp.server.mcpserver import MCPServer
 
+_UE_DIR_RE = re.compile(r"^UE_(\d+)\.(\d+)$", re.IGNORECASE)
+_DEFAULT_EPIC_BASES = (
+    Path(r"C:\Program Files\Epic Games"),
+    Path(r"D:\Epic Games"),
+    Path(r"D:\Program Files\Epic Games"),
+)
 
-def _find_ue_remote_execution_py() -> Path:
-    candidates = []
+
+def _discover_ue_install_dirs(search_bases: Optional[Iterable[Path]] = None) -> list[Path]:
+    """Discover UE_<major>.<minor> installations dynamically, newest version first."""
+    found: list[tuple[tuple[int, int], int, Path]] = []
+    bases = list(search_bases) if search_bases is not None else list(_DEFAULT_EPIC_BASES)
+    for base_idx, base in enumerate(bases):
+        if not base.is_dir():
+            continue
+        try:
+            entries = list(base.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if not entry.is_dir():
+                continue
+            m = _UE_DIR_RE.match(entry.name)
+            if m:
+                ver = (int(m.group(1)), int(m.group(2)))
+                found.append((ver, -base_idx, entry))
+    found.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [item[2] for item in found]
+
+
+def _find_ue_remote_execution_py(search_bases: Optional[Iterable[Path]] = None) -> Path:
+    candidates: list[Path] = []
     if os.environ.get("UE_ROOT"):
         candidates.append(Path(os.environ["UE_ROOT"]))
-    for base in (
-        Path(r"C:\Program Files\Epic Games\UE_5.6"),
-        Path(r"C:\Program Files\Epic Games\UE_5.7"),
-        Path(r"D:\Epic Games\UE_5.6"),
-        Path(r"C:\Program Files\Epic Games\UE_5.5"),
-    ):
-        candidates.append(base)
+    candidates.extend(_discover_ue_install_dirs(search_bases))
 
     rel = Path("Engine/Plugins/Experimental/PythonScriptPlugin/Content/Python/remote_execution.py")
     for root in candidates:
@@ -130,6 +154,54 @@ def ue5_run_python(code: str, exec_mode: str = "ExecuteFile") -> str:
     return json.dumps(_exec_in_unreal(code, exec_mode=exec_mode), ensure_ascii=False, indent=2)
 
 
+def _build_capture_viewport_code(
+    out_dir: str,
+    out_name: str,
+    camera_location: str = "",
+    camera_rotation: str = "",
+    width: int = 1280,
+    height: int = 720,
+) -> str:
+    cam_setup = (
+        "ue_sub = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)\n"
+        "cam_loc, cam_rot = ue_sub.get_level_viewport_camera_info()\n"
+    )
+    if camera_location and camera_rotation:
+        loc_vals = [float(x.strip()) for x in camera_location.split(",")]
+        rot_vals = [float(x.strip()) for x in camera_rotation.split(",")]
+        if len(loc_vals) == 3 and len(rot_vals) == 3:
+            cam_setup = (
+                "ue_sub = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)\n"
+                f"cam_loc = unreal.Vector({loc_vals[0]}, {loc_vals[1]}, {loc_vals[2]})\n"
+                f"cam_rot = unreal.Rotator({rot_vals[0]}, {rot_vals[1]}, {rot_vals[2]})\n"
+                "ue_sub.set_level_viewport_camera_info(cam_loc, cam_rot)\n"
+            )
+
+    out_dir_lit = json.dumps(out_dir)
+    out_name_lit = json.dumps(out_name)
+    captured_msg_lit = json.dumps(f"CAPTURED_OK:{out_dir}/{out_name}")
+
+    return (
+        "import unreal\n"
+        f"{cam_setup}"
+        "world = ue_sub.get_editor_world()\n"
+        "actor_sub = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)\n"
+        f"rt = unreal.RenderingLibrary.create_render_target2d(world, {int(width)}, {int(height)}, unreal.TextureRenderTargetFormat.RTF_RGBA8)\n"
+        "cap_actor = actor_sub.spawn_actor_from_class(unreal.SceneCapture2D, cam_loc, cam_rot)\n"
+        "try:\n"
+        "    comp = cap_actor.capture_component2d\n"
+        "    comp.texture_target = rt\n"
+        "    comp.capture_source = unreal.SceneCaptureSource.SCS_FINAL_TONE_CURVE_HDR\n"
+        "    comp.capture_every_frame = False\n"
+        "    comp.capture_on_movement = False\n"
+        "    comp.capture_scene()\n"
+        f"    unreal.RenderingLibrary.export_render_target(world, rt, {out_dir_lit}, {out_name_lit})\n"
+        f"    print({captured_msg_lit})\n"
+        "finally:\n"
+        "    actor_sub.destroy_actor(cap_actor)\n"
+    )
+
+
 @mcp.tool()
 def ue5_capture_viewport(
     output_path: str = "",
@@ -153,39 +225,13 @@ def ue5_capture_viewport(
     out_dir = str(out_file.parent).replace("\\", "/")
     out_name = out_file.name
 
-    cam_setup = (
-        "ue_sub = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)\n"
-        "cam_loc, cam_rot = ue_sub.get_level_viewport_camera_info()\n"
-    )
-    if camera_location and camera_rotation:
-        loc_vals = [float(x.strip()) for x in camera_location.split(",")]
-        rot_vals = [float(x.strip()) for x in camera_rotation.split(",")]
-        if len(loc_vals) == 3 and len(rot_vals) == 3:
-            cam_setup = (
-                "ue_sub = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)\n"
-                f"cam_loc = unreal.Vector({loc_vals[0]}, {loc_vals[1]}, {loc_vals[2]})\n"
-                f"cam_rot = unreal.Rotator({rot_vals[0]}, {rot_vals[1]}, {rot_vals[2]})\n"
-                "ue_sub.set_level_viewport_camera_info(cam_loc, cam_rot)\n"
-            )
-
-    code = (
-        "import unreal\n"
-        f"{cam_setup}"
-        "world = ue_sub.get_editor_world()\n"
-        "actor_sub = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)\n"
-        f"rt = unreal.RenderingLibrary.create_render_target2d(world, {int(width)}, {int(height)}, unreal.TextureRenderTargetFormat.RTF_RGBA8)\n"
-        "cap_actor = actor_sub.spawn_actor_from_class(unreal.SceneCapture2D, cam_loc, cam_rot)\n"
-        "try:\n"
-        "    comp = cap_actor.capture_component2d\n"
-        "    comp.texture_target = rt\n"
-        "    comp.capture_source = unreal.SceneCaptureSource.SCS_FINAL_TONE_CURVE_HDR\n"
-        "    comp.capture_every_frame = False\n"
-        "    comp.capture_on_movement = False\n"
-        "    comp.capture_scene()\n"
-        f"    unreal.RenderingLibrary.export_render_target(world, rt, '{out_dir}', '{out_name}')\n"
-        f"    print('CAPTURED_OK:{out_dir}/{out_name}')\n"
-        "finally:\n"
-        "    actor_sub.destroy_actor(cap_actor)\n"
+    code = _build_capture_viewport_code(
+        out_dir=out_dir,
+        out_name=out_name,
+        camera_location=camera_location,
+        camera_rotation=camera_rotation,
+        width=width,
+        height=height,
     )
     res = _exec_in_unreal(code)
     res["screenshot_path"] = str(out_file)

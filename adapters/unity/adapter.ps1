@@ -1,55 +1,15 @@
 # Unity Engine Adapter (isolated [PSCustomObject] with module-bound ScriptBlocks).
 
 $adapterDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$pipelineRoot = Split-Path -Parent (Split-Path -Parent $adapterDir)
+$processRunnerPath = Join-Path $pipelineRoot "core\process_runner.ps1"
 
 $mod = New-Module -ScriptBlock {
-    param([string]$AdapterDir)
+    param([string]$AdapterDir, [string]$ProcessRunnerPath)
 
     $script:AdapterDir = $AdapterDir
     $script:AllowedTextureExts = @(".png", ".jpg", ".jpeg", ".tga", ".webp")
-
-    function Invoke-UnityExternalWithTimeout {
-        param(
-            [Parameter(Mandatory = $true)]
-            [string]$FilePath,
-
-            [string[]]$Arguments = @(),
-
-            [int]$TimeoutSeconds = 600,
-
-            [string]$StepLabel = "Unity command"
-        )
-
-        $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName = $FilePath
-        $psi.UseShellExecute = $false
-        if ($psi.PSObject.Properties.Name -contains "ArgumentList") {
-            foreach ($arg in $Arguments) {
-                [void]$psi.ArgumentList.Add([string]$arg)
-            }
-        } else {
-            $escaped = $Arguments | ForEach-Object {
-                $s = [string]$_
-                if ($s -match '[\s"]') { '"' + ($s -replace '"', '\"') + '"' } else { $s }
-            }
-            $psi.Arguments = ($escaped -join " ")
-        }
-
-        $proc = [System.Diagnostics.Process]::Start($psi)
-        $timeoutMs = [Math]::Max(1, $TimeoutSeconds) * 1000
-        if (-not $proc.WaitForExit($timeoutMs)) {
-            try {
-                & taskkill /PID $proc.Id /T /F 2>$null | Out-Null
-            } catch {
-                try { $proc.Kill() } catch {}
-            }
-            throw "TimeoutError: $StepLabel exceeded timeout of ${TimeoutSeconds}s."
-        }
-
-        if ($proc.ExitCode -ne 0) {
-            throw "$StepLabel failed (exit code $($proc.ExitCode))."
-        }
-    }
+    . $ProcessRunnerPath
 
     function Resolve-UnityExe {
         param([hashtable]$Context)
@@ -96,7 +56,7 @@ $mod = New-Module -ScriptBlock {
         }
         Move-Item -LiteralPath $tmpPath -Destination $Path -Force
     }
-} -ArgumentList $adapterDir
+} -ArgumentList $adapterDir, $processRunnerPath
 
 [PSCustomObject]@{
     Name = "unity"
@@ -165,7 +125,7 @@ $mod = New-Module -ScriptBlock {
         Write-Host "`n=== Building Unity Project (Batchmode) ==="
         Write-Host "[unity-adapter] UNITY_EXE : $unityExe"
         Write-Host "[unity-adapter] Project   : $($Context.ProjectDir)"
-        Invoke-UnityExternalWithTimeout -FilePath $unityExe -Arguments @(
+        Invoke-ExternalProcess -FilePath $unityExe -Arguments @(
             "-batchmode", "-quit", "-nographics", "-projectPath", $Context.ProjectDir, "-logFile", $logFile
         ) -TimeoutSeconds $timeout -StepLabel "Unity batchmode build"
     })
@@ -424,6 +384,6 @@ $mod = New-Module -ScriptBlock {
         }
 
         Write-Host "`n=== Running Unity EditMode Tests (Batchmode) ==="
-        Invoke-UnityExternalWithTimeout -FilePath $unityExe -Arguments $testArgs -TimeoutSeconds $timeout -StepLabel "Unity EditMode tests"
+        Invoke-ExternalProcess -FilePath $unityExe -Arguments $testArgs -TimeoutSeconds $timeout -StepLabel "Unity EditMode tests"
     })
 }

@@ -1,53 +1,43 @@
 # UE5 Engine Adapter (isolated [PSCustomObject] with module-bound ScriptBlocks).
 
 $adapterDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$pipelineRoot = Split-Path -Parent (Split-Path -Parent $adapterDir)
+$processRunnerPath = Join-Path $pipelineRoot "core\process_runner.ps1"
 
 $mod = New-Module -ScriptBlock {
-    param([string]$AdapterDir)
+    param([string]$AdapterDir, [string]$ProcessRunnerPath)
 
     $script:AdapterDir = $AdapterDir
+    . $ProcessRunnerPath
 
-    function Invoke-ExternalWithTimeout {
-        param(
-            [Parameter(Mandatory = $true)]
-            [string]$FilePath,
+    function Find-InstalledUeRoots {
+        param([string[]]$SearchBases = @(
+            "C:\Program Files\Epic Games",
+            "D:\Epic Games",
+            "D:\Program Files\Epic Games"
+        ))
 
-            [string[]]$Arguments = @(),
-
-            [int]$TimeoutSeconds = 600,
-
-            [string]$StepLabel = "External command"
+        $found = @()
+        for ($baseIdx = 0; $baseIdx -lt $SearchBases.Count; $baseIdx++) {
+            $base = $SearchBases[$baseIdx]
+            if (-not (Test-Path -LiteralPath $base)) { continue }
+            $dirs = Get-ChildItem -LiteralPath $base -Directory -ErrorAction SilentlyContinue
+            foreach ($d in $dirs) {
+                if ($d.Name -match '^UE_(\d+)\.(\d+)$') {
+                    $found += [PSCustomObject]@{
+                        Major   = [int]$Matches[1]
+                        Minor   = [int]$Matches[2]
+                        BaseIdx = $baseIdx
+                        Path    = $d.FullName
+                    }
+                }
+            }
+        }
+        return @(
+            $found |
+                Sort-Object -Property @{ Expression = "Major"; Descending = $true }, @{ Expression = "Minor"; Descending = $true }, @{ Expression = "BaseIdx"; Descending = $false } |
+                ForEach-Object { $_.Path }
         )
-
-        $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName = $FilePath
-        $psi.UseShellExecute = $false
-        if ($psi.PSObject.Properties.Name -contains "ArgumentList") {
-            foreach ($arg in $Arguments) {
-                [void]$psi.ArgumentList.Add([string]$arg)
-            }
-        } else {
-            $escaped = $Arguments | ForEach-Object {
-                $s = [string]$_
-                if ($s -match '[\s"]') { '"' + ($s -replace '"', '\"') + '"' } else { $s }
-            }
-            $psi.Arguments = ($escaped -join " ")
-        }
-
-        $proc = [System.Diagnostics.Process]::Start($psi)
-        $timeoutMs = [Math]::Max(1, $TimeoutSeconds) * 1000
-        if (-not $proc.WaitForExit($timeoutMs)) {
-            try {
-                & taskkill /PID $proc.Id /T /F 2>$null | Out-Null
-            } catch {
-                try { $proc.Kill() } catch {}
-            }
-            throw "TimeoutError: $StepLabel exceeded timeout of ${TimeoutSeconds}s."
-        }
-
-        if ($proc.ExitCode -ne 0) {
-            throw "$StepLabel failed (exit code $($proc.ExitCode))."
-        }
     }
 
     function Resolve-UeRootString {
@@ -66,13 +56,8 @@ $mod = New-Module -ScriptBlock {
             return $Context.DotEnv["UE_ROOT"]
         }
 
-        foreach ($cand in @(
-            "C:\Program Files\Epic Games\UE_5.6",
-            "D:\Epic Games\UE_5.6",
-            "C:\Program Files\Epic Games\UE_5.5"
-        )) {
-            if (Test-Path -LiteralPath $cand) { return $cand }
-        }
+        $discovered = @(Find-InstalledUeRoots)
+        if ($discovered.Count -gt 0) { return $discovered[0] }
         return $null
     }
 
@@ -92,13 +77,8 @@ $mod = New-Module -ScriptBlock {
             return $Context.DotEnv["UE_ROOT"]
         }
 
-        foreach ($cand in @(
-            "C:\Program Files\Epic Games\UE_5.6",
-            "D:\Epic Games\UE_5.6",
-            "C:\Program Files\Epic Games\UE_5.5"
-        )) {
-            if (Test-Path -LiteralPath $cand) { return $cand }
-        }
+        $discovered = @(Find-InstalledUeRoots)
+        if ($discovered.Count -gt 0) { return $discovered[0] }
         throw "ToolchainMissing: Could not locate Unreal Engine installation. Set UE_ROOT, pass -UeRoot / -EngineExe, or configure .env."
     }
 
@@ -133,7 +113,7 @@ $mod = New-Module -ScriptBlock {
             Name = $projectName
         }
     }
-} -ArgumentList $adapterDir
+} -ArgumentList $adapterDir, $processRunnerPath
 
 [PSCustomObject]@{
     Name = "ue5"
@@ -210,7 +190,7 @@ $mod = New-Module -ScriptBlock {
         Write-Host "`n=== Building UE5 C++ Target ($($uproj.Name)Editor Win64 $config) ==="
         Write-Host "[ue5-adapter] UE_ROOT : $ueDir"
         Write-Host "[ue5-adapter] Project : $($uproj.File)"
-        Invoke-ExternalWithTimeout -FilePath $ueBuildBat -Arguments @(
+        Invoke-ExternalProcess -FilePath $ueBuildBat -Arguments @(
             "$($uproj.Name)Editor", "Win64", $config, "-Project=$($uproj.File)", "-WaitMutex", "-FromMsBuild"
         ) -TimeoutSeconds $timeout -StepLabel "UE5 C++ build"
     })
@@ -244,7 +224,7 @@ $mod = New-Module -ScriptBlock {
                 Remove-Item Env:UE_PIPELINE_ONLY -ErrorAction SilentlyContinue
             }
 
-            Invoke-ExternalWithTimeout -FilePath $ueEditorCmd -Arguments @(
+            Invoke-ExternalProcess -FilePath $ueEditorCmd -Arguments @(
                 $uproj.File, "-run=pythonscript", "-script=$impScript", "-unattended", "-nop4", "-nosplash", "-NullRHI"
             ) -TimeoutSeconds $timeout -StepLabel "UE5 Python asset import"
         } finally {
@@ -272,7 +252,7 @@ $mod = New-Module -ScriptBlock {
         }
 
         Write-Host "`n=== Generating UE5 Map via Headless Python ($mapScript) ==="
-        Invoke-ExternalWithTimeout -FilePath $ueEditorCmd -Arguments @(
+        Invoke-ExternalProcess -FilePath $ueEditorCmd -Arguments @(
             $uproj.File, "-run=pythonscript", "-script=$mapScript", "-unattended", "-nop4", "-nosplash", "-NullRHI"
         ) -TimeoutSeconds $timeout -StepLabel "Headless UE5 map generation"
     })
@@ -290,7 +270,7 @@ $mod = New-Module -ScriptBlock {
 
         $testFilter = if ($Context.Params["Filter"]) { $Context.Params["Filter"] } else { "$($uproj.Name).Core" }
         Write-Host "`n=== Running UE5 Automation Tests ($testFilter) ==="
-        Invoke-ExternalWithTimeout -FilePath $ueEditorCmd -Arguments @(
+        Invoke-ExternalProcess -FilePath $ueEditorCmd -Arguments @(
             $uproj.File, "-ExecCmds=Automation RunTests $testFilter; Quit",
             "-unattended", "-nop4", "-nosplash", "-NullRHI", "-stdout", "-FullStdOutLogOutput",
             "-TestExit=Automation Test Queue Empty"

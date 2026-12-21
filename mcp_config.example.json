@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "ue5-editor": {
+      "command": "<PIPELINE_ROOT>\\.venv-3d\\Scripts\\python.exe",
+      "args": [
+        "<PIPELINE_ROOT>\\adapters\\ue5\\ue5_mcp_server.py"
+      ]
+    }
+  }
+}

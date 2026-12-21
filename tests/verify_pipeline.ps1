@@ -30,11 +30,11 @@ function Assert-True {
 
 try {
     Write-Host "============================================================"
-    Write-Host " [1/5] Unit Tests: tests/test_manifest.py"
+    Write-Host " [1/5] Unit Tests: tests/test_*.py"
     Write-Host "============================================================"
-    & $pyExe -m unittest (Join-Path $RepoRoot "tests\test_manifest.py") -v
-    if ($LASTEXITCODE -ne 0) { throw "test_manifest.py failed (exit code $LASTEXITCODE)" }
-    Write-Host "  [PASS] All manifest unit tests passed."
+    & $pyExe -m unittest discover -s (Join-Path $RepoRoot "tests") -p "test_*.py" -v
+    if ($LASTEXITCODE -ne 0) { throw "Python unit tests failed (exit code $LASTEXITCODE)" }
+    Write-Host "  [PASS] All Python unit tests passed."
 
     Write-Host "`n============================================================"
     Write-Host " [2/5] Static Core Isolation & Adapter Contract Checks"
@@ -42,6 +42,7 @@ try {
     $coreFiles = @(
         (Join-Path $RepoRoot "core\env.ps1"),
         (Join-Path $RepoRoot "core\python_resolver.ps1"),
+        (Join-Path $RepoRoot "core\process_runner.ps1"),
         (Join-Path $RepoRoot "core\adapter_loader.ps1"),
         (Join-Path $RepoRoot "core\manifest.py")
     )
@@ -170,20 +171,17 @@ try {
     & $UePipeline init -Project $ueWrapDir -Name WrapTest -UeRoot "D:\FakeEpic\UE_5.6"
     Assert-True (Test-Path -LiteralPath (Join-Path $ueWrapDir "WrapTest.uproject")) "ue_pipeline.ps1 delegates init to game_pipeline.ps1 -Engine ue5"
 
-    $monsterEaterDir = "D:\workspace\ue5-monster-eater"
-    if (Test-Path -LiteralPath $monsterEaterDir) {
-        $detected = Resolve-EngineAdapter -PipelineRoot $RepoRoot -Engine "auto" -ProjectDir $monsterEaterDir
-        Assert-True ($detected.Name -eq "ue5") "Auto-detection identifies D:\workspace\ue5-monster-eater as 'ue5'"
+    $v1FixtureDir = Join-Path $RepoRoot "tests\fixtures\ue5-v1-sample"
+    Assert-True (Test-Path -LiteralPath $v1FixtureDir) "Bundled UE5 v1 fixture exists at tests/fixtures/ue5-v1-sample"
+    $detected = Resolve-EngineAdapter -PipelineRoot $RepoRoot -Engine "auto" -ProjectDir $v1FixtureDir
+    Assert-True ($detected.Name -eq "ue5") "Auto-detection identifies tests/fixtures/ue5-v1-sample as 'ue5'"
 
-        $meOut = & $pyExe (Join-Path $RepoRoot "core\manifest.py") resolve `
-            --project $monsterEaterDir --engine ue5 `
-            --base-prefix "/Game/Generated" --override-key "ue_path" --legacy-key "ue_path" --allowed-root "/Game/"
-        if ($LASTEXITCODE -ne 0) { throw "Failed resolving v1 manifest for ue5-monster-eater" }
-        $meJson = ($meOut -join [Environment]::NewLine) | ConvertFrom-Json
-        Assert-True ($meJson.schema_version -eq 1 -and @($meJson.targets).Count -gt 0) "v1 manifest in ue5-monster-eater resolved cleanly ($($meJson.targets.Count) assets)"
-    } else {
-        Write-Host "  [SKIP] D:\workspace\ue5-monster-eater not present on this machine."
-    }
+    $v1Out = & $pyExe (Join-Path $RepoRoot "core\manifest.py") resolve `
+        --project $v1FixtureDir --engine ue5 `
+        --base-prefix "/Game/Generated" --override-key "ue_path" --legacy-key "ue_path" --allowed-root "/Game/"
+    if ($LASTEXITCODE -ne 0) { throw "Failed resolving v1 manifest for tests/fixtures/ue5-v1-sample" }
+    $v1Json = ($v1Out -join [Environment]::NewLine) | ConvertFrom-Json
+    Assert-True ($v1Json.schema_version -eq 1 -and @($v1Json.targets).Count -eq 2) "v1 manifest fixture resolved cleanly ($($v1Json.targets.Count) assets)"
 
     Write-Host "`n============================================================"
     Write-Host " ALL MECHANICAL VERIFICATIONS PASSED (EXIT 0)"

@@ -15,6 +15,25 @@ $SkillsJson = Join-Path $ConfigDir "skills.json"
 
 New-Item -ItemType Directory -Path $ConfigDir -Force | Out-Null
 
+# Generate local mcp_config.json dynamically from runtime paths (ignored by Git)
+. (Join-Path $PipelineRoot "core\python_resolver.ps1")
+$resolvedPy = Resolve-CorePython -PipelineRoot $PipelineRoot
+if (-not $resolvedPy) {
+    $resolvedPy = Join-Path $PipelineRoot ".venv-3d\Scripts\python.exe"
+}
+$mcpServerScript = Join-Path $PipelineRoot "adapters\ue5\ue5_mcp_server.py"
+$mcpConfigPath = Join-Path $PipelineRoot "mcp_config.json"
+$mcpConfigObj = [ordered]@{
+    mcpServers = [ordered]@{
+        "ue5-editor" = [ordered]@{
+            command = $resolvedPy
+            args    = @($mcpServerScript)
+        }
+    }
+}
+($mcpConfigObj | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $mcpConfigPath -Encoding UTF8
+Write-Output "Generated local MCP config at $mcpConfigPath (python: $resolvedPy)"
+
 # Register plugin entry in plugins.json (one-level scan with include_only)
 if (Test-Path -LiteralPath $PluginsJson) {
     $data = Get-Content -LiteralPath $PluginsJson -Raw | ConvertFrom-Json

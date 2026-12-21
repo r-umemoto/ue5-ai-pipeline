@@ -1,5 +1,6 @@
 # Environment & local 3D AI runtime (kept out of Git)
 .env
+mcp_config.json
 __pycache__/
 *.pyc
 .venv/
